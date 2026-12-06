@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>琴瑟 QIN · 0.1 发布记录</title>
+<meta name="description" content="琴瑟 0.1 首个公开版：多设备比例分配、用途路由、首选与备选、音量键接管。1.5 MB，macOS 13 起，Apple Silicon，未签名。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="琴瑟 QIN · 0.1 发布记录">
+<meta property="og:description" content="首个公开版。1.5 MB，macOS 13 起，Apple Silicon。">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<meta name="theme-color" content="#f7f4ee">
+<style>
+  :root{
+    --bg:#f7f4ee;--panel:#fffdf9;--ink:#1f2328;--muted:#6f6a61;--faint:#98928a;
+    --line:#e2dbd0;--accent:#b06a4a;--accent-soft:#f0e2d8;--radius:16px;
+    --shadow:0 18px 50px -28px rgba(60,40,20,.45);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:64px}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 "PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:inherit;text-decoration:none}
+  h1,h2,h3{font-family:"Songti SC","Noto Serif SC",serif;font-weight:600;line-height:1.25;margin:0}
+  img{display:block;max-width:100%}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 28px}
+  .mono{font-family:"SF Mono",ui-monospace,Menlo,monospace}
+
+  header{position:sticky;top:0;z-index:20;backdrop-filter:blur(12px);background:color-mix(in srgb,var(--bg) 84%,transparent);border-bottom:1px solid var(--line)}
+  .nav{display:flex;align-items:center;justify-content:space-between;height:62px;gap:20px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
+  .brand img{width:28px;height:28px;border-radius:7px;flex:none;box-shadow:0 1px 2px rgba(60,40,20,.18)}
+  .brand b{font-weight:600;font-size:17px;letter-spacing:.02em}
+  .brand small{display:inline;font-size:11px;color:var(--faint);font-weight:400;letter-spacing:.3px;padding-left:10px;border-left:1px solid var(--line);line-height:1.2;white-space:nowrap}
+  .nav nav{display:flex;gap:20px;font-size:13px;color:var(--muted)}
+  .nav nav a:hover{color:var(--ink)}
+  .nav nav a[aria-current="page"]{color:var(--ink)}
+  .nav-actions{display:flex;align-items:center;gap:8px}
+  .lang{display:inline-flex;align-items:center;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--panel)}
+  .lang button{border:0;background:none;font:500 11px/1 "PingFang SC",system-ui,sans-serif;color:var(--muted);padding:6px 8px;border-radius:999px;cursor:pointer}
+  .lang button[aria-pressed="true"]{background:var(--accent-soft);color:var(--ink)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 22px;border-radius:999px;font-size:14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{background:#9d5c3e;border-color:#9d5c3e}
+  .nav .btn{height:36px;padding:0 16px;font-size:13px}
+
+  main{padding-bottom:40px}
+  .rel-hero{padding:72px 0 34px;border-bottom:1px solid var(--line)}
+  .rel-eyebrow{font:500 11px/1 "SF Mono",ui-monospace,Menlo,monospace;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+  .rel-hero h1{font-size:clamp(76px,10vw,132px);line-height:.92;letter-spacing:-.04em;margin:20px 0 0}
+  .rel-hero h1 span{font-size:.28em;letter-spacing:0;color:var(--muted);font-family:"PingFang SC",system-ui,sans-serif;font-weight:400;vertical-align:.55em;margin-right:.4em}
+  .rel-sub{margin:16px 0 0;font-size:16px;color:var(--muted)}
+  .rel-sub b{color:var(--ink);font-weight:500}
+  .rel-help{margin:14px 0 0;font-size:13px}
+  .rel-help a{color:var(--accent)}
+  .rel-warn{display:inline-block;margin:20px 0 0;padding:10px 14px;background:var(--accent-soft);border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:0 8px 8px 0;font-size:13px;line-height:1.6;color:var(--ink)}
+
+  .rel-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:64px;padding:52px 0 64px;align-items:start}
+  .rel-main section{padding-bottom:34px;margin-bottom:34px;border-bottom:1px solid var(--line)}
+  .rel-main section:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+  .rel-main h2{font-size:28px;margin-bottom:14px}
+  .rel-main ul,.rel-main ol{margin:0;padding:0;list-style:none}
+  .rel-main li{position:relative;padding:5px 0 5px 18px;color:#3f3a33;font-size:15px;line-height:1.8}
+  .rel-main li:before{content:"";position:absolute;left:0;top:14px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .rel-main ol{counter-reset:n}
+  .rel-main ol li:before{counter-increment:n;content:counter(n);width:auto;height:auto;background:none;color:var(--accent);font:500 12px/1.4 "SF Mono",ui-monospace,Menlo,monospace;top:6px}
+  .rel-main ol li{padding-left:22px}
+  .rel-main p{color:var(--muted);font-size:14px;margin:10px 0 0}
+
+  .dl-card{position:sticky;top:86px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px;box-shadow:var(--shadow)}
+  .dl-title{font-size:12px;color:var(--faint);margin-bottom:14px}
+  .dl-row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+  .dl-row span{color:var(--faint)}
+  .dl-row b{font-weight:500;color:var(--ink);text-align:right}
+  .dl-card .btn{width:100%;margin-top:16px}
+  .dl-note{font-size:11.5px;color:var(--faint);margin:10px 0 0;line-height:1.5}
+  .sha{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+  .sha span{display:block;font-size:10.5px;letter-spacing:.1em;color:var(--faint);margin-bottom:6px}
+  .sha code{display:block;font:400 10.5px/1.6 "SF Mono",ui-monospace,Menlo,monospace;word-break:break-all;color:var(--muted)}
+  .back{display:inline-block;margin-top:6px;font-size:13px;color:var(--accent)}
+
+  footer{padding:34px 0 56px;border-top:1px solid var(--line);font-size:12.5px;color:var(--faint)}
+  .foot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;align-items:flex-start}
+  .foot a{color:var(--muted)}
+  .foot a:hover{color:var(--accent)}
+
+  @media(max-width:860px){
+    .rel-grid{grid-template-columns:1fr;gap:28px}
+    .dl-card{position:static;order:-1}
+  }
+  @media(max-width:720px){.nav nav{display:none}}
+  @media(max-width:480px){.brand small{display:none}.brand img{width:26px;height:26px}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="index.html"><img src="img/appicon.png" alt="" width="28" height="28"><b>琴瑟</b><small data-en="Mac volume &amp; output">Mac 音量与输出</small></a>
+    <nav aria-label="Main">
+      <a href="index.html" data-en="Overview">概览</a>
+      <a href="releases.html" aria-current="page" data-en="Releases">发布记录</a>
+      <a href="index.html#install" data-en="Install">安装</a>
+    </nav>
+    <div class="nav-actions">
+      <div class="lang" role="group" aria-label="Language">
+        <button type="button" data-lang="zh" aria-pressed="true">中</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.1/QIN-0.1-AppleSilicon.zip" data-en="Download 0.1">下载 0.1</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section class="rel-hero">
+      <div class="rel-eyebrow" data-en="Release notes">发布记录</div>
+      <h1>0.1</h1>
+      <p class="rel-sub"><b data-en="First public release">首个公开版</b> · 2026-12-05</p>
+      <p class="rel-warn" data-en="Unsigned build: the first launch needs a manual allow in System Settings → Privacy &amp; Security.">未签名构建：第一次打开需要在「系统设置 → 隐私与安全性」里手动放行。</p>
+      <p class="rel-help"><a href="macos-open.html" data-en="Blocked on first launch? Find the fix →">第一次打开被拦下？按症状找解决方法 →</a></p>
+    </section>
+
+    <div class="rel-grid">
+      <div class="rel-main">
+        <section>
+          <h2 data-en="New">新增</h2>
+          <ul>
+            <li data-en="Multiple devices share the master volume by ratio: checked devices split it by weight, the highest normalising to 100%.">多台设备按比例分声音：勾选设备后，每台按权重拿到总音量，最高的归一为 100%。</li>
+            <li data-en="System alerts, video and music, and chosen apps can each go to a different device.">系统提示音、视频与音乐、指定 App 可以各走各的设备。</li>
+            <li data-en="Input and output each keep a first device and a backup; unplug the first and sound falls back to the backup.">输入和输出各有一套首选与备选；首选断开时自动落到备选。</li>
+            <li data-en="Volume up, down and mute are taken over by QIN; the system OSD no longer appears (requires Input Monitoring).">音量加、减、静音由琴瑟接管；系统 OSD 不再弹出（需要「输入监控」权限）。</li>
+            <li data-en="The menu bar capsule shows the master volume; click it for the four pages: sound, output, input and settings.">菜单栏胶囊显示总音量；点开是声音、输出、输入、设置四页。</li>
+            <li data-en="Settings stay on this Mac: no network, no telemetry.">设置只存本机：不联网，无遥测。</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2 data-en="Known issues">已知问题</h2>
+          <ul>
+            <li data-en="Unsigned build: on first launch, open System Settings → Privacy &amp; Security and click Open Anyway.">未签名构建：第一次打开要在「系统设置 → 隐私与安全性」里点「仍要打开」。</li>
+            <li data-en="Apple Silicon only; there is no Intel build yet.">只有 Apple Silicon 构建，暂不支持 Intel。</li>
+            <li data-en="Adjusting a display's volume over DDC is not supported yet.">显示器通过 DDC 调音量暂不支持。</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2 data-en="Install">安装</h2>
+          <ol>
+            <li data-en="Download and unzip QIN-0.1-AppleSilicon.zip.">下载并解压 QIN-0.1-AppleSilicon.zip。</li>
+            <li data-en="Move QIN to Applications. Open it once; if macOS blocks it, click Open Anyway.">把「琴瑟」拖进「应用程序」；第一次打开若被拦下，点「仍要打开」。</li>
+            <li data-en="Allow QIN under System Settings → Privacy &amp; Security → Input Monitoring.">在「系统设置 → 隐私与安全性 → 输入监控」里允许琴瑟。</li>
+          </ol>
+          <p data-en="The app is not signed or notarised. Allow it once by hand; no need to change other security settings.">应用没有签名和公证。手动放行一次即可，不需要关闭其他安全设置。</p>
+        </section>
+
+        <a class="back" href="index.html" data-en="← Back to overview">← 返回概览</a>
+      </div>
+
+      <aside class="dl-card">
+        <div class="dl-title" data-en="Download · macOS">下载 · macOS</div>
+        <div class="dl-row"><span data-en="Version">版本</span><b>0.1</b></div>
+        <div class="dl-row"><span data-en="Date">日期</span><b>2026-12-05</b></div>
+        <div class="dl-row"><span data-en="File">文件</span><b>QIN-0.1-AppleSilicon.zip</b></div>
+        <div class="dl-row"><span data-en="Size">大小</span><b>1.5 MB</b></div>
+        <div class="dl-row"><span data-en="System">系统</span><b>macOS 13+</b></div>
+        <div class="dl-row"><span data-en="Chip">芯片</span><b>Apple Silicon</b></div>
+        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.1/QIN-0.1-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
+        <p class="dl-note" data-en="Unsigned; allow it once on first launch.">未签名；第一次打开需要手动放行。</p>
+        <div class="sha">
+          <span>SHA-256</span>
+          <code>f155e9de2efb8dd24c2a628b599842b4b22bac475f7a6d6ca510d1735755de38</code>
+        </div>
+      </aside>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <div>
+      <a class="brand" href="index.html" style="color:var(--ink)"><img src="img/appicon.png" alt="" width="26" height="26"><b>琴瑟</b><small data-en="Mac volume &amp; output">Mac 音量与输出</small></a>
+      <p style="margin:10px 0 0" data-en="0.1 · 1.5 MB · macOS 13+">0.1 版 · 1.5 MB · macOS 13 起</p>
+    </div>
+    <div style="display:flex;gap:20px;flex-wrap:wrap">
+      <a href="index.html" data-en="Overview">概览</a>
+      <a href="releases.html" data-en="Releases">发布记录</a>
+      <a href="index.html#install" data-en="Install">安装</a>
+      <a href="https://github.com/0xTack/qin/releases/download/v0.1/QIN-0.1-AppleSilicon.zip" data-en="Download">下载</a>
+    </div>
+  </div>
+  <p class="wrap" style="margin:22px auto 0">© 2026 琴瑟 QIN · <span data-en="Not affiliated with Apple.">与 Apple 无隶属关系。</span></p>
+</footer>
+
+<script>
+(() => {
+  const zhTitle = document.title;
+  const desc = document.querySelector('meta[name="description"]');
+  const zhDesc = desc.getAttribute('content');
+  const enTitle = "QIN · 0.1 Release Notes";
+  const enDesc = "QIN 0.1, the first public release: ratio-based multi-device volume, routing, first/backup anchors, volume keys. 1.5 MB, macOS 13+, Apple Silicon, unsigned.";
+  const items = [...document.querySelectorAll('[data-en]')];
+  items.forEach(el => el.dataset.zh = el.textContent);
+  const btns = [...document.querySelectorAll('.lang button')];
+  const apply = (lang) => {
+    const en = lang === 'en';
+    document.documentElement.lang = en ? 'en' : 'zh-CN';
+    items.forEach(el => { el.textContent = en ? el.getAttribute('data-en') : el.dataset.zh; });
+    document.title = en ? enTitle : zhTitle;
+    desc.setAttribute('content', en ? enDesc : zhDesc);
+    btns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+  };
+  btns.forEach(b => b.addEventListener('click', () => apply(b.dataset.lang)));
+})();
+</script>
+</body>
+</html>
