@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>琴瑟 QIN · 把 Mac 的声音分给每一台设备</title>
-<meta name="description" content="琴瑟是 Mac 菜单栏里的音量与输出控制：勾选设备，拖动一个总音量，按比例分给每一台；提示音、媒体和指定 App 各有去处。0.1 版，1.5 MB。">
+<meta name="description" content="琴瑟是 Mac 菜单栏里的音量与输出控制：勾选设备，拖动一个总音量，按比例分给每一台；提示音、媒体和指定 App 各有去处。0.2 版，1.6 MB。">
 <meta property="og:type" content="website">
 <meta property="og:title" content="琴瑟 QIN · 把 Mac 的声音分给每一台设备">
-<meta property="og:description" content="多台同响，各归其位。0.1 版，1.5 MB，macOS 13 起。">
+<meta property="og:description" content="多台同响，各归其位。0.2 版，1.6 MB，macOS 13 起。">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
@@ -213,7 +213,7 @@
         <button type="button" data-lang="zh" aria-pressed="true">中</button>
         <button type="button" data-lang="en" aria-pressed="false">EN</button>
       </div>
-      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.1/QIN-0.1-AppleSilicon.zip" data-en="Download 0.1">下载 0.1</a>
+      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.2/QIN-0.2-AppleSilicon.zip" data-en="Download 0.2">下载 0.2</a>
     </div>
   </div>
 </header>
@@ -228,10 +228,10 @@
       <div class="strings" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <p><span data-en="Redistribute your Mac's sound:">重新分配 Mac 的声音：</span><br><span data-en="set devices, ratios and routes once.">设备、比例和用途一次设好，之后不用每次手动切换。</span></p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.1/QIN-0.1-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
+        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.2/QIN-0.2-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
         <a class="btn" href="#ratio" data-en="See how it splits">看它怎么分</a>
       </div>
-      <div class="badges"><span data-en="Open source">开源</span><span>1.5 MB</span><span data-en="macOS 13+">macOS 13 起</span><span data-en="Simple">功能简单</span></div>
+      <div class="badges"><span data-en="Open source">开源</span><span>1.6 MB</span><span data-en="macOS 13+">macOS 13 起</span><span data-en="Simple">功能简单</span></div>
 
     </section>
 
@@ -328,7 +328,7 @@
 
     <section class="install" id="install">
       <h2 data-en="Three steps">三步装好</h2>
-      <p class="lead" data-en="Download 0.1 (1.5 MB). The build is unsigned, so the first launch needs a manual allow.">下载 0.1 版，1.5 MB。安装包没有签名，第一次打开需要在系统设置里放行。</p>
+      <p class="lead" data-en="Download 0.2 (1.6 MB). The build is unsigned, so the first launch needs a manual allow.">下载 0.2 版，1.6 MB。安装包没有签名，第一次打开需要在系统设置里放行。</p>
       <div class="steps">
         <div class="step"><b data-en="Download and unzip">下载并解压</b><span><span data-en="Unzip it to get">得到</span> <code>琴瑟.app</code><span data-en=".">。</span></span></div>
         <div class="step"><b data-en="Move to Applications">拖进「应用程序」</b><span data-en="Open it once; if blocked, click Open Anyway.">打开一次；被拦下就点「仍要打开」。</span></div>
@@ -348,7 +348,7 @@
       <div class="foot">
         <div>
           <a class="brand" href="#top" style="color:var(--ink)"><img src="img/appicon.png" alt="" width="26" height="26"><b>琴瑟</b><small data-en="Mac volume &amp; output">Mac 音量与输出</small></a>
-          <p style="margin:10px 0 0" data-en="0.1 · 1.5 MB · macOS 13+">0.1 版 · 1.5 MB · macOS 13 起</p>
+          <p style="margin:10px 0 0" data-en="0.2 · 1.6 MB · macOS 13+">0.2 版 · 1.6 MB · macOS 13 起</p>
         </div>
         <div style="display:flex;gap:20px;flex-wrap:wrap">
           <a href="#ratio" data-en="Lock">锁定</a>
@@ -356,7 +356,7 @@
               <a href="#anchor" data-en="Anchors">锚定</a>
           <a href="#devices" data-en="Devices">设备</a>
           <a href="releases.html" data-en="Releases">发布记录</a>
-          <a href="https://github.com/0xTack/qin/releases/download/v0.1/QIN-0.1-AppleSilicon.zip" data-en="Download">下载</a>
+          <a href="https://github.com/0xTack/qin/releases/download/v0.2/QIN-0.2-AppleSilicon.zip" data-en="Download">下载</a>
         </div>
       </div>
       <div class="works">
@@ -376,7 +376,7 @@
   const desc = document.querySelector('meta[name="description"]');
   const zhDesc = desc.getAttribute('content');
   const enTitle = "QIN · Redistribute your Mac's sound";
-  const enDesc = "QIN is a Mac menu bar volume and output controller: pick devices, lock a ratio, route alerts, media and apps, and anchor a backup. 0.1, 1.5 MB.";
+  const enDesc = "QIN is a Mac menu bar volume and output controller: pick devices, lock a ratio, route alerts, media and apps, and anchor a backup. 0.2, 1.6 MB.";
   const items = [...document.querySelectorAll('[data-en]')];
   items.forEach(el => el.dataset.zh = el.textContent);
   const btns = [...document.querySelectorAll('.lang button')];
