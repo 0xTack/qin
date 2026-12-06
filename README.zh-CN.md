@@ -14,7 +14,7 @@ Mac 菜单栏里的音量与输出控制：勾选的设备按比例分配总音�
 [![platform](https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Apple%20Silicon-b06a4a)](https://0xtack.github.io/qin/)
 [![license](https://img.shields.io/github/license/0xTack/qin?color=b06a4a)](LICENSE)
 
-<img src="site/img/panel.png" width="420" alt="琴瑟声音面板">
+<img src="site/img/hero.png" width="960" alt="琴瑟 QIN — 一个总音量，分给每一台设备">
 
 </div>
 

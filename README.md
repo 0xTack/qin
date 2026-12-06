@@ -14,7 +14,7 @@ Mac menu bar volume and output control: checked devices split the master volume 
 [![platform](https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Apple%20Silicon-b06a4a)](https://0xtack.github.io/qin/)
 [![license](https://img.shields.io/github/license/0xTack/qin?color=b06a4a)](LICENSE)
 
-<img src="site/img/panel.png" width="420" alt="琴瑟 sound panel">
+<img src="site/img/hero.png" width="960" alt="琴瑟 QIN — one volume, every device">
 
 </div>
 
