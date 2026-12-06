@@ -11,7 +11,7 @@ if [ -f Sources/DonateQR.png ]; then cp Sources/DonateQR.png "$APP/Contents/Reso
 
 swiftc -O Sources/main.swift \
   -o "$APP/Contents/MacOS/Qin" \
-  -framework AppKit -framework SwiftUI -framework CoreAudio -framework CoreImage -framework ScreenCaptureKit
+  -framework AppKit -framework SwiftUI -framework CoreAudio -framework CoreImage -framework ScreenCaptureKit -framework AVFoundation -framework IOKit
 
 codesign --force --deep --sign - --identifier com.xa.qin -r CodeSignReq.txt "$APP" >/dev/null 2>&1
 echo "built: $(pwd)/$APP"

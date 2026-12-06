@@ -22,7 +22,7 @@ Mac menu bar volume and output control: checked devices split the master volume 
 
 **macOS 13+ · Apple Silicon**
 
-Download `QIN-0.1-AppleSilicon.zip` from [Releases](https://github.com/0xTack/qin/releases/latest) and unzip it. Move `琴瑟.app` to Applications, then open it once.
+Download `QIN-0.2-AppleSilicon.zip` from [Releases](https://github.com/0xTack/qin/releases/latest) and unzip it. Move `琴瑟.app` to Applications, then open it once.
 
 The build is ad-hoc signed, not notarized. If macOS blocks the first launch, open **System Settings → Privacy & Security → Open Anyway**. The zip includes `README.html` with the same steps, and there is a [symptom-by-symptom install guide](https://0xtack.github.io/qin/macos-open.html).
 

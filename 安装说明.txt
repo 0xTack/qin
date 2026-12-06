@@ -1,0 +1,9 @@
+琴瑟 QIN 0.2 · 安装说明
+
+1. 解压 QIN-0.2-AppleSilicon.zip。
+2. 把「琴瑟.app」拖进「应用程序」。
+3. 第一次打开若被系统拦下：点「完成」，到「系统设置 → 隐私与安全性」点「仍要打开」。
+4. 在「系统设置 → 隐私与安全性 → 输入监控」里允许琴瑟，音量键才能接管。
+
+系统要求：macOS 13 及以上，Apple Silicon。
+App 未签名、未公证；不上传数据。安装问题：https://0xtack.github.io/qin/macos-open.html

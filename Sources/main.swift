@@ -6,6 +6,8 @@ import CoreImage
 import Carbon.HIToolbox
 import Combine
 import UniformTypeIdentifiers
+import AVFoundation
+import IOKit
 
 let qinPrefs = UserDefaults.standard
 
@@ -31,6 +33,20 @@ let qinEnglish: [String: String] = [
     "聚合比例": "Mix ratios",
     "勾选设备才按比例；不勾选就跟随主音量": "Check a device to use its ratio; unchecked follows master",
     "比例": "Ratio",
+    "延迟": "Delay",
+    "正数延后、负数提前；多台同时输出时生效": "Positive delays, negative advances; active when multiple outputs play together",
+    "点击手动填写延迟": "Click to type a delay",
+    "慢慢拖动更精细": "Drag slowly for fine steps",
+    "拖动调整，按住 ⌥ 精细，点数值输入": "Drag to adjust; hold ⌥ for fine steps; click a value to type",
+    "测试": "Test",
+    "重新启用音量键": "Re-enable volume keys",
+    "测试中": "Testing",
+    "通过聚合设备播放短促咔哒声；对齐时每下只听到一声，有回声就是有延迟": "Play short ticks through the aggregate; one tick per beat means aligned, an echo means delay",
+    "测试有回声 = 有延迟，把回声那台的延迟调大": "Echo in the test means delay — raise that device's delay",
+    "减 1 ms": "−1 ms",
+    "加 1 ms": "+1 ms",
+    "播放三声测试音，听两台设备是否对齐": "Play three ticks to hear whether the devices are aligned",
+    "归零": "Reset",
     "设备": "Devices",
     "在面板中显示": "Show in panel",
     "重新扫描": "Rescan",
@@ -369,6 +385,33 @@ enum BackdropCapture {
         )
     }
 
+    /// 只测一块区域后方（含其他 App 窗口）的亮度，给胶囊决定压深多少；不存图、不做模糊。
+    static func probe(rect: NSRect, screen: NSScreen) async -> (mean: Double, luma: Double, bright: Double)? {
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else { return nil }
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let display = content.displays.first(where: { $0.displayID == screenNumber(screen) }) ?? content.displays.first else { return nil }
+        let ownApps = content.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier }
+        let filter: SCContentFilter
+        if ownApps.isEmpty {
+            let ownWindows = content.windows.filter { w in
+                w.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
+            }
+            filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+        } else {
+            filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        }
+        let cfg = SCStreamConfiguration()
+        cfg.sourceRect = CGRect(x: rect.minX - screen.frame.minX,
+                                y: screen.frame.maxY - rect.maxY,
+                                width: rect.width, height: rect.height)
+        cfg.width = 96
+        cfg.height = max(1, Int(96 * rect.height / max(rect.width, 1)))
+        cfg.showsCursor = false
+        guard let shot = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else { return nil }
+        let (mean, p95, bright) = luminanceStats(of: shot)
+        return (mean, 0.25 * mean + 0.75 * p95, bright)
+    }
+
     private static func averageLuminance(of image: CGImage) -> Double {
         let bitmap = NSBitmapImageRep(cgImage: image)
         let stepX = max(1, bitmap.pixelsWide / 16)
@@ -434,6 +477,144 @@ enum BackdropCapture {
     }
 }
 
+
+// MARK: - DDC/CI（有 DDC 的显示器走这条，没 DDC 的保持灰槽）
+
+@_silgen_name("IOAVServiceCreateWithService")
+private func IOAVServiceCreateWithService(_ allocator: CFAllocator?, _ service: io_service_t) -> CFTypeRef?
+@_silgen_name("IOAVServiceReadI2C")
+private func IOAVServiceReadI2C(_ service: CFTypeRef, _ chipAddress: UInt32, _ offset: UInt32,
+                                _ data: UnsafeMutableRawPointer, _ length: UInt32) -> IOReturn
+@_silgen_name("IOAVServiceWriteI2C")
+private func IOAVServiceWriteI2C(_ service: CFTypeRef, _ chipAddress: UInt32, _ offset: UInt32,
+                                 _ data: UnsafeMutableRawPointer, _ length: UInt32) -> IOReturn
+
+func ddcNormalize(_ s: String) -> String {
+    s.lowercased().filter { $0.isLetter || $0.isNumber }
+}
+
+final class DDCService {
+    private var service: CFTypeRef?
+    var name: String
+    private(set) var maxVolume: UInt16 = 0
+    var current: Double = 0
+
+    init(service: CFTypeRef, name: String) {
+        self.service = service
+        self.name = name
+    }
+
+    private func checksum(_ bytes: [UInt8], count: Int) -> UInt8 {
+        var x: UInt8 = 0
+        for i in 0..<count { x ^= bytes[i] }
+        return x
+    }
+
+    /// 从 EDID 里读显示器型号名（和 CoreAudio 设备名对得上）
+    func readEDIDName() -> String? {
+        guard let service else { return nil }
+        var b = [UInt8](repeating: 0, count: 128)
+        let e = b.withUnsafeMutableBytes { IOAVServiceReadI2C(service, 0x50, 0x00, $0.baseAddress!, 128) }
+        guard e == 0, b[0] == 0, b[1] == 0xFF, b[2] == 0xFF else { return nil }
+        for off in [54, 72, 90, 108] where b[off] == 0 && b[off+1] == 0 && b[off+2] == 0 && b[off+3] == 0xFC {
+            let bytes = b[(off+5)..<(off+18)].prefix { $0 != 0x0A && $0 != 0 }
+            if let s = String(bytes: bytes, encoding: .ascii) {
+                let name = s.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { return name }
+            }
+        }
+        return nil
+    }
+
+    /// 读 VCP 0x62（音量）；返回 0…1 和最大值
+    func readVolume() -> (Double, UInt16)? {
+        guard let service else { return nil }
+        for _ in 0..<3 {
+            var w: [UInt8] = [0x51, 0x82, 0x01, 0x62, 0x00]
+            w[4] = checksum(w, count: 4)
+            var r = [UInt8](repeating: 0, count: 12)
+            let e1 = w.withUnsafeMutableBytes { IOAVServiceWriteI2C(service, 0x37, 0x51, $0.baseAddress!, 5) }
+            usleep(50_000)
+            let e2 = r.withUnsafeMutableBytes { IOAVServiceReadI2C(service, 0x37, 0x00, $0.baseAddress!, 12) }
+            if e1 == 0, e2 == 0, r[0] == 0x6E, r[2] == 0x02, r[4] == 0x62 {
+                let maxV = UInt16(r[6]) << 8 | UInt16(r[7])
+                let cur = UInt16(r[8]) << 8 | UInt16(r[9])
+                guard maxV > 0, cur <= maxV else { return nil }
+                return (Double(cur) / Double(maxV), maxV)
+            }
+            usleep(30_000)
+        }
+        return nil
+    }
+
+    func detect() -> Bool {
+        guard let (v, maxV) = readVolume() else { return false }
+        current = v
+        maxVolume = maxV
+        return true
+    }
+
+    /// 写 VCP 0x62（音量）
+    func writeVolume(_ v: Double) {
+        guard let service, maxVolume > 0 else { return }
+        let value = UInt16((max(0, min(1, v)) * Double(maxVolume)).rounded())
+        var w: [UInt8] = [0x51, 0x84, 0x03, 0x62, 0x00,
+                          UInt8(value >> 8), UInt8(value & 0xff), 0x00]
+        w[7] = checksum(w, count: 7)
+        _ = w.withUnsafeMutableBytes { IOAVServiceWriteI2C(service, 0x37, 0x51, $0.baseAddress!, 8) }
+    }
+}
+
+final class DDCManager {
+    static let shared = DDCManager()
+    let queue = DispatchQueue(label: "com.xa.qin.ddc", qos: .userInitiated)
+    private let lock = NSLock()
+    private var displays: [String: DDCService] = [:]
+
+    func refresh() {
+        var found: [String: DDCService] = [:]
+        var iter: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault,
+                                           IOServiceMatching("DCPAVServiceProxy"), &iter) == KERN_SUCCESS else { return }
+        defer { IOObjectRelease(iter) }
+        while case let s = IOIteratorNext(iter), s != 0 {
+            defer { IOObjectRelease(s) }
+            let loc = IORegistryEntryCreateCFProperty(s, "Location" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? String
+            guard loc == "External" else { continue }
+            guard let svc = IOAVServiceCreateWithService(kCFAllocatorDefault, s) else { continue }
+            let ddc = DDCService(service: svc, name: "")
+            guard let name = ddc.readEDIDName() else {
+                if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                    NSLog("[琴瑟] DDC no EDID")
+                }
+                continue
+            }
+            ddc.name = name
+            if ddc.detect() {
+                found[ddcNormalize(name)] = ddc
+                if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                    NSLog("[琴瑟] DDC found %@ max=%d", name, ddc.maxVolume)
+                }
+            } else if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                NSLog("[琴瑟] DDC no reply %@", name)
+            }
+        }
+        lock.lock()
+        displays = found
+        lock.unlock()
+    }
+
+    func service(for deviceName: String) -> DDCService? {
+        lock.lock()
+        defer { lock.unlock() }
+        let n = ddcNormalize(deviceName)
+        guard !n.isEmpty else { return nil }
+        if let exact = displays[n] { return exact }
+        return displays.first { n.contains($0.key) || $0.key.contains(n) }?.value
+    }
+}
+
 // MARK: - Model
 
 struct AudioItem: Identifiable {
@@ -448,6 +629,8 @@ struct AudioItem: Identifiable {
     var isAggregate: Bool = false
     /// 声明可调、也确实读得到值；读不到的音量多为 DDC 显示器，置灰不可拖
     var outAdjustable: Bool = true
+    /// 有 DDC 的显示器走 IOAVService，不依赖 CoreAudio 音量
+    var ddc: DDCService? = nil
 }
 
 func audioSymbol(for item: AudioItem) -> String {
@@ -463,6 +646,8 @@ func audioSymbol(for item: AudioItem) -> String {
 
 let qinAggregateUID = "com.xa.alloutput"
 let qinAggregateName = "全部输出"
+/// 延迟调节范围（毫秒）：正数延后，负数提前
+let qinDelayLimit: Double = 500
 
 func destroyAggregate(uid: String) {
     for id in allDeviceIDs() where deviceUID(id) == uid {
@@ -502,6 +687,55 @@ func aggregateMemberUIDs(_ id: AudioDeviceID) -> [String] {
     return arr
 }
 
+/// 聚合设备当前的 composition（包含每台子设备的 latency-out 等状态）
+func aggregateComposition(_ id: AudioDeviceID) -> [String: Any]? {
+    var a = propAddress(kAudioAggregateDevicePropertyComposition)
+    var v: CFDictionary?
+    var size = UInt32(MemoryLayout<CFDictionary?>.size)
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr,
+          let d = v as? [String: Any] else { return nil }
+    return d
+}
+
+func nominalSampleRate(_ id: AudioDeviceID) -> Double {
+    var a = propAddress(kAudioDevicePropertyNominalSampleRate)
+    var v: Float64 = 0
+    var size = UInt32(MemoryLayout<Float64>.size)
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr, v > 0 else { return 48000 }
+    return v
+}
+
+/// 把每台设备的延迟（毫秒）写进聚合 composition 的 latency-out（采样帧）。
+/// CoreAudio 只在聚合设备上有这个补偿位，改 composition 不必拆掉重建。
+@discardableResult
+func applyAggregateDelays(_ id: AudioDeviceID, delays: [String: Double]) -> Bool {
+    guard var comp = aggregateComposition(id),
+          var subs = comp[kAudioAggregateDeviceSubDeviceListKey] as? [[String: Any]] else { return false }
+    let aggregateRate = nominalSampleRate(id)
+    // latency-out 的单位是子设备自己的采样帧，按各设备采样率换算
+    var rates: [String: Double] = [:]
+    for dev in allDeviceIDs() {
+        if let uid = deviceUID(dev) { rates[uid] = nominalSampleRate(dev) }
+    }
+    var changed = false
+    for i in subs.indices {
+        guard let uid = subs[i][kAudioSubDeviceUIDKey] as? String else { continue }
+        let rate = rates[uid] ?? aggregateRate
+        let frames = Int(((delays[uid] ?? 0) / 1000 * rate).rounded())
+        let current = (subs[i][kAudioSubDeviceExtraOutputLatencyKey] as? NSNumber)?.intValue ?? 0
+        if current != frames {
+            subs[i][kAudioSubDeviceExtraOutputLatencyKey] = frames
+            changed = true
+        }
+    }
+    guard changed else { return true }
+    comp[kAudioAggregateDeviceSubDeviceListKey] = subs
+    var dict = comp as CFDictionary
+    var a = propAddress(kAudioAggregateDevicePropertyComposition)
+    let st = AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<CFDictionary>.size), &dict)
+    return st == noErr
+}
+
 func setDefaultOutput(_ id: AudioDeviceID) {
     var a = propAddress(kAudioHardwarePropertyDefaultOutputDevice)
     var v = id
@@ -539,13 +773,16 @@ func listAudioDevices() -> [AudioItem] {
         let ho = outCh > 0
         let hi = inCh > 0
         guard ho || hi else { return nil }
+        let name = agg ? qinAggregateName : deviceName(id)
+        let ddc = (!agg && ho) ? DDCManager.shared.service(for: name) : nil
         return AudioItem(id: id, uid: uid,
-                         name: agg ? qinAggregateName : deviceName(id),
+                         name: name,
                          hasOutput: ho, hasInput: hi,
                          outVolume: !agg && ho && isControllable(id, kAudioObjectPropertyScopeOutput),
                          inVolume: !agg && hi && isControllable(id, kAudioObjectPropertyScopeInput),
                          outChannels: outCh,
-                         isAggregate: agg)
+                         isAggregate: agg,
+                         ddc: ddc)
     }
     // 纯录音设备附带的单声道“监听输出”（和麦克风同名）不当作扬声器，避免错杀真正的多声道输出
     let inputOnlyNames = Set(all.filter { $0.hasInput && !$0.hasOutput }.map { $0.name })
@@ -582,7 +819,6 @@ final class VolumeModel: ObservableObject {
     // 设置项（存 UserDefaults）
     @Published var panelClear: Bool = (qinPrefs.object(forKey: "qinPanelClear") as? Bool)
         ?? (qinPrefs.object(forKey: "qinGlassClear") as? Bool) ?? false
-    @Published var capsuleClear: Bool = (qinPrefs.object(forKey: "qinCapsuleClear") as? Bool) ?? true
     /// 写着可调、实际写入失败的设备（多为 DDC 显示器）：置灰、不给拖
     @Published var unwritableOutputs: Set<String> = []
     /// 固定深色外观
@@ -641,6 +877,13 @@ final class VolumeModel: ObservableObject {
     var capsuleBlur: Double { capsuleCovered ? blurCovered : blurUncovered }
     @Published var capsuleMean: Double = 0.2
     @Published var capsuleBright: Double = 0
+    /// 是否已经测到胶囊后方的亮度（测不到时用保守压深）
+    @Published var capsuleMeasured = false
+    @Published var capsuleBrightFraction: Double = 0
+    @Published var capsuleSessionTint: Double = 0.12
+    @Published var capsulePendingTint: Double = 0.12
+    @Published var capsulePendingValid = false
+    @Published var capsuleLastTint: Double = 0.12
     var capsuleDarkText: Bool { effectiveLight }
     @Published var items: [AudioItem] = []
     @Published var master: Double = 0.5
@@ -668,6 +911,28 @@ final class VolumeModel: ObservableObject {
     /// 聚合时每台设备的音量比例（按设备 UID 记）
     @Published var outputRatios: [String: Double] = VolumeModel.loadRatios() {
         didSet { qinPrefs.set(outputRatios, forKey: "qinOutputRatios") }
+    }
+
+    @Published var delayTesting = false
+    private var delayTestWork: DispatchWorkItem?
+    private var delayTestGen = 0
+
+    /// 每台设备的额外延迟（毫秒），按 UID 记；只在多台聚合成一个输出时生效
+    @Published var outputDelays: [String: Double] = VolumeModel.loadDelays() {
+        didSet {
+            qinPrefs.set(outputDelays, forKey: "qinOutputDelays")
+            scheduleApplyDelays()
+        }
+    }
+
+    static func loadDelays() -> [String: Double] {
+        guard let raw = qinPrefs.dictionary(forKey: "qinOutputDelays") else { return [:] }
+        var out: [String: Double] = [:]
+        for (k, v) in raw {
+            if let n = v as? NSNumber { out[k] = min(qinDelayLimit, max(-qinDelayLimit, n.doubleValue)) }
+            else if let s = v as? String, let d = Double(s) { out[k] = min(qinDelayLimit, max(-qinDelayLimit, d)) }
+        }
+        return out
     }
 
     static func loadRatios() -> [String: Double] {
@@ -712,6 +977,10 @@ final class VolumeModel: ObservableObject {
         }
         refresh()
         listenDefaultDevice()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            DDCManager.shared.refresh()
+            DispatchQueue.main.async { self?.refresh() }
+        }
     }
 
     // MARK: selection
@@ -758,6 +1027,7 @@ final class VolumeModel: ObservableObject {
         let chosen = items.filter { $0.hasOutput && selected.contains($0.uid) && !isHiddenDevice($0) }
         let memberUIDs = chosen.map(\.uid)
         let mainUID = chosen.first(where: { $0.outVolume })?.uid ?? memberUIDs.first
+        let delays = outputDelays
         // 连点合并：等 130ms 只跑最后一次，避免反复建/拆聚合
         routingWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -766,6 +1036,7 @@ final class VolumeModel: ObservableObject {
 
             if let ex = existing, memberUIDs.count >= 2,
                Set(aggregateMemberUIDs(ex)) == Set(memberUIDs) {
+                applyAggregateDelays(ex, delays: delays)
                 if defaultOutputDevice() != ex { setDefaultOutput(ex) }
                 return
             }
@@ -789,7 +1060,10 @@ final class VolumeModel: ObservableObject {
                     usleep(200_000)
                     created = createAggregate(members: memberUIDs, main: mainUID)
                 }
-                if let id = created { setDefaultOutput(id) }
+                if let id = created {
+                    applyAggregateDelays(id, delays: delays)
+                    setDefaultOutput(id)
+                }
             } else if let first = chosen.first {
                 setDefaultOutput(first.id)
             }
@@ -859,6 +1133,7 @@ final class VolumeModel: ObservableObject {
                         // 系统默认和上次选择不一致时，以选择为准（聚合也一起恢复）
                         self.applyRouting()
                     }
+                    self.scheduleApplyDelays()
                 }
                 // 设备临时掉线时保留选择，避免被系统默认设备顶掉；回来后自动恢复
                 if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1", presentSelected.count != self.selected.count {
@@ -1102,6 +1377,66 @@ final class VolumeModel: ObservableObject {
         setMaster(master)
     }
 
+    // MARK: 延迟
+
+    func delay(for item: AudioItem) -> Double { outputDelays[item.uid] ?? 0 }
+
+    /// 确保测试音走真实的聚合输出，而不是碰巧的默认设备
+    func testDelays() {
+        guard !delayTesting, selectedOutputItems.count >= 2 else { return }
+        delayTesting = true
+        delayTestGen += 1
+        let gen = delayTestGen
+        if let id = ensureAggregateDevice() {
+            setDefaultOutput(id)
+            if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                NSLog("[琴瑟] delay test route=%@ id=%d", deviceName(id), id)
+            }
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.delayTestGen == gen else { return }
+            let d = delayTester.play()
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(d, 3.2) + 0.1) { [weak self] in
+                guard let self, self.delayTestGen == gen else { return }
+                self.delayTesting = false
+            }
+        }
+        delayTestWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    func stopDelayTest() {
+        if delayTesting, ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+            NSLog("[琴瑟] delay test stopped")
+        }
+        delayTestGen += 1
+        delayTestWork?.cancel()
+        delayTestWork = nil
+        delayTester.stop()
+        delayTesting = false
+    }
+
+    func setDelay(_ ms: Double, for item: AudioItem) {
+        let v = min(qinDelayLimit, max(-qinDelayLimit, ms.rounded()))
+        if v == 0 { outputDelays.removeValue(forKey: item.uid) }
+        else { outputDelays[item.uid] = v }
+        version += 1
+    }
+
+    private var delayWork: DispatchWorkItem?
+
+    /// 拖动时合并写入，避免每一帧都改聚合 composition
+    private func scheduleApplyDelays() {
+        delayWork?.cancel()
+        let delays = outputDelays
+        let work = DispatchWorkItem {
+            guard let agg = allDeviceIDs().first(where: { deviceUID($0) == qinAggregateUID }) else { return }
+            applyAggregateDelays(agg, delays: delays)
+        }
+        delayWork = work
+        audioQueue.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
     // MARK: 用途
 
     private func saveUsageRules() {
@@ -1216,13 +1551,18 @@ final class VolumeModel: ObservableObject {
     func ensureAggregateDevice() -> AudioDeviceID? {
         let members = selectedOutputItems.map(\.uid)
         guard members.count >= 2 else { return nil }
+        let delays = outputDelays
         if let ex = allDeviceIDs().first(where: { deviceUID($0) == qinAggregateUID }) {
-            if Set(aggregateMemberUIDs(ex)) == Set(members) { return ex }
+            if Set(aggregateMemberUIDs(ex)) == Set(members) {
+                applyAggregateDelays(ex, delays: delays)
+                return ex
+            }
             destroyAggregate(uid: qinAggregateUID)
         }
         let main = selectedOutputItems.first(where: { $0.outVolume })?.uid ?? members.first
         var created = createAggregate(members: members, main: main)
         if created == nil { usleep(200_000); created = createAggregate(members: members, main: main) }
+        if let id = created { applyAggregateDelays(id, delays: delays) }
         return created
     }
 
@@ -1288,8 +1628,11 @@ final class VolumeModel: ObservableObject {
     }
 
     var topVolume: Double {
-        guard let item = topVolumeTarget else { return master }
-        return deviceVolume(item)
+        if let item = topVolumeTarget { return deviceVolume(item) }
+        if selectedOutputItems.count == 1, let d = selectedOutputItems.first, let ddc = d.ddc {
+            return ddc.current
+        }
+        return master
     }
 
     /// 顶部图标：单选 = 该设备类型图标（不看有没有音量控制）；多选 = 普通扬声器
@@ -1301,7 +1644,11 @@ final class VolumeModel: ObservableObject {
 
     func setTopVolume(_ value: Double) {
         if let item = topVolumeTarget { setDevice(item, value) }
-        else { setMaster(value) }
+        else if selectedOutputItems.count == 1, let d = selectedOutputItems.first, d.ddc != nil {
+            setDevice(d, value)
+        } else {
+            setMaster(value)
+        }
     }
 
     /// 音量被外部改动（键盘、系统面板）时回调；自己的写入不会重复触发
@@ -1399,7 +1746,9 @@ final class VolumeModel: ObservableObject {
     @discardableResult
     /// 没有可调设备时，音量键退回到控制系统默认输出
     func adjustDefaultOutputVolume(by delta: Double) -> Bool {
-        guard let item = items.first(where: { $0.id == defaultOutputID && $0.outVolume && !$0.isAggregate }) else { return false }
+        guard let item = items.first(where: {
+            $0.id == defaultOutputID && !$0.isAggregate && ($0.outVolume || $0.ddc != nil)
+        }) else { return false }
         let v = min(1, max(0, deviceVolume(item) + delta))
         setDevice(item, v)
         return true
@@ -1411,6 +1760,13 @@ final class VolumeModel: ObservableObject {
     }
 
     func setDevice(_ item: AudioItem, _ value: Double, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeOutput) {
+        if scope == kAudioObjectPropertyScopeOutput, let ddc = item.ddc {
+            let v = max(0, min(1, value))
+            ddc.current = v
+            DDCManager.shared.queue.async { ddc.writeVolume(v) }
+            version += 1
+            return
+        }
         // 已交给比例的设备，在面板里锁住，避免拖乱比例
         if scope == kAudioObjectPropertyScopeOutput,
            selectedOutputItems.count >= 2, ratioOn(item) { return }
@@ -1431,10 +1787,12 @@ final class VolumeModel: ObservableObject {
 
     /// 真正能拖动的输出设备：声明可调，且没在写入时失败过
     func deviceAdjustable(_ item: AudioItem) -> Bool {
-        item.outVolume && item.outAdjustable && !unwritableOutputs.contains(item.uid)
+        if item.ddc != nil { return true }
+        return item.outVolume && item.outAdjustable && !unwritableOutputs.contains(item.uid)
     }
 
     func deviceVolume(_ item: AudioItem, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeOutput) -> Double {
+        if scope == kAudioObjectPropertyScopeOutput, let ddc = item.ddc { return ddc.current }
         let key = vk(item.id, scope)
         if let v = volumeCache[key] { return v }
         audioQueue.async { [weak self] in
@@ -1452,8 +1810,39 @@ final class VolumeModel: ObservableObject {
     }
 
     var notes: [String] {
-        items.filter { $0.hasOutput && !$0.outVolume }.map(\.name)
+        items.filter { $0.hasOutput && !$0.outVolume && $0.ddc == nil }.map(\.name)
     }
+}
+
+/// 鼠标当前所在的屏幕（只移动鼠标就会更新，不需要点击）
+func screenUnderMouse() -> NSScreen? {
+    let p = NSEvent.mouseLocation
+    return NSScreen.screens.first(where: { $0.frame.contains(p) })
+}
+
+/// 多屏：取前台 App 最前面的正常窗口所在屏幕；没有就退回 NSScreen.main。
+/// CGWindow 的坐标原点在主屏左上，NSScreen 在左下，这里统一换算成左上再判断。
+func screenForActiveWindow() -> NSScreen? {
+    guard let front = NSWorkspace.shared.frontmostApplication else { return NSScreen.main }
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let mainFrame = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame
+        ?? NSScreen.main?.frame ?? NSScreen.screens.first?.frame ?? .zero
+    for w in list {
+        guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid == front.processIdentifier,
+              let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+              let alpha = w[kCGWindowAlpha as String] as? Double, alpha > 0.1,
+              let b = w[kCGWindowBounds as String] as? [String: Any],
+              let x = b["X"] as? CGFloat, let y = b["Y"] as? CGFloat,
+              let width = b["Width"] as? CGFloat, let height = b["Height"] as? CGFloat,
+              width >= 240, height >= 160 else { continue }
+        let center = CGPoint(x: x + width / 2, y: y + height / 2)
+        for s in NSScreen.screens {
+            let top = mainFrame.maxY - (s.frame.origin.y + s.frame.height)
+            let rect = CGRect(x: s.frame.minX, y: top, width: s.frame.width, height: s.frame.height)
+            if rect.contains(center) { return s }
+        }
+    }
+    return NSScreen.main
 }
 
 // MARK: - HUD
@@ -1623,6 +2012,17 @@ struct HUDView: View {
 
 // MARK: - 收起态：音量胶囊（图标 + 分段音量条 + 百分比气泡）
 
+/// 只接收 tint 的玻璃底：音量/悬停变化时不重建玻璃，避免出现白色残影
+struct CapsuleGlassBackground: View {
+    var tint: Double
+    var body: some View {
+        Capsule(style: .continuous)
+            .fill(Color.clear)
+            .glassEffect(tint > 0.005 ? .clear.tint(.black.opacity(tint)) : .clear,
+                         in: Capsule(style: .continuous))
+    }
+}
+
 struct CapsuleView: View {
     @ObservedObject var model: VolumeModel
     var onExpand: () -> Void
@@ -1634,6 +2034,22 @@ struct CapsuleView: View {
     private var fgShadow: Color { model.capsuleDarkText ? .clear : .black.opacity(0.30) }
 
     var body: some View {
+        ZStack {
+            Capsule(style: .continuous)
+                .fill(model.capsuleDarkText ? Color.black.opacity(0.12) : Color.clear)
+            CapsuleGlassBackground(tint: capsuleTint)
+            content
+        }
+        .frame(width: 308, height: 65.5)
+        .clipShape(Capsule(style: .continuous))
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(model.capsuleDarkText ? Color.black.opacity(0.16) : Color.white.opacity(0.10),
+                              lineWidth: 0.8)
+        }
+    }
+
+    private var content: some View {
         ZStack(alignment: .topLeading) {
             Button(action: onExpand) {
                 Image(systemName: capsuleSymbol)
@@ -1676,30 +2092,14 @@ struct CapsuleView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .position(x: 279, y: 48)
+            .position(x: 274, y: 48)
             .opacity(model.capsuleHovering || ProcessInfo.processInfo.environment["QIN_HOVER"] == "1" ? 1 : 0)
             .animation(.easeOut(duration: 0.15), value: model.capsuleHovering)
             .help(T("选择输出设备"))
         }
         .frame(width: 308, height: 65.5)
-        // 只淡内容，玻璃底不动：先文字/条消失，再整窗淡出
         .opacity(model.capsuleContentOpacity)
         .animation(.easeInOut(duration: 0.18), value: model.capsuleContentOpacity)
-        .background {
-            ZStack {
-                Capsule(style: .continuous)
-                    .fill(model.capsuleDarkText ? Color.black.opacity(0.12) : Color.clear)
-                Capsule(style: .continuous)
-                    .fill(Color.clear)
-                    .glassEffect(capsuleBackgroundGlass, in: Capsule(style: .continuous))
-            }
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(model.capsuleDarkText ? Color.black.opacity(0.16) : Color.white.opacity(0.10),
-                                  lineWidth: 0.8)
-            }
-            .clipShape(Capsule(style: .continuous))
-        }
     }
 
     /// 三种状态：静音 / 正常 / 顶格
@@ -1710,13 +2110,11 @@ struct CapsuleView: View {
     }
 
 
-    /// 浅色背景给一点深色底色，保证黑字和胶囊轮廓都看得见
-    private var capsuleBackgroundGlass: Glass {
-        // 跟随「胶囊玻璃」设置：原生磨砂 / 高透玻璃
-        let base: Glass = model.capsuleClear ? .clear : .regular
-        if model.capsuleDarkText { return base.tint(.black.opacity(0.22)) }
-        // 白底误判时也能看清：浅色文字永远配一层深色底
-        return base.tint(.black.opacity(0.34))
+    /// 胶囊固定高透（不提供磨砂）
+    private var capsuleTint: Double {
+        model.capsulePendingValid
+            ? max(model.capsuleSessionTint, model.capsulePendingTint)
+            : model.capsuleSessionTint
     }
 
     /// 平时清透；悬停只是压深一点（不换磨砂材质），看得清就行
@@ -2062,6 +2460,262 @@ struct VolumeTrack: View {
     }
 }
 
+private func delayAppendLE(_ data: inout Data, _ v: UInt32) {
+    data.append(UInt8(v & 0xff))
+    data.append(UInt8((v >> 8) & 0xff))
+    data.append(UInt8((v >> 16) & 0xff))
+    data.append(UInt8((v >> 24) & 0xff))
+}
+
+private func delayAppendLE16(_ data: inout Data, _ v: UInt16) {
+    data.append(UInt8(v & 0xff))
+    data.append(UInt8((v >> 8) & 0xff))
+}
+
+/// 三声测试音：走当前默认输出（也就是聚合），用来听两台设备是否对齐
+final class DelayTestPlayer {
+    private var player: AVAudioPlayer?
+
+    @discardableResult
+    func play() -> Double {
+        guard let data = Self.clickWav() else { return 0 }
+        player = try? AVAudioPlayer(data: data)
+        player?.volume = 0.75
+        player?.prepareToPlay()
+        player?.play()
+        if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+            NSLog("[琴瑟] delay test duration=%.2f playing=%d", player?.duration ?? -1, player?.isPlaying == true ? 1 : 0)
+        }
+        return player?.duration ?? 0
+    }
+
+    func stop() {
+        player?.stop()
+        player = nil
+    }
+
+    private static func clickWav() -> Data? {
+        let sr = 48_000, channels = 2
+        let interval = 0.5
+        let clicks = 8
+        let total = Int(Double(sr) * (Double(clicks) * interval + 0.2))
+        var pcm = [Int16](repeating: 0, count: total * channels)
+        for k in 0..<clicks {
+            let s0 = Int(Double(k) * interval * Double(sr))
+            let n = Int(0.006 * Double(sr))
+            for i in 0..<n where s0 + i < total {
+                let t = Double(i) / Double(sr)
+                let v = sin(2 * .pi * 2200 * t) * exp(-t * 420) * 0.65
+                let s = Int16(max(-1, min(1, v)) * 32767)
+                pcm[(s0 + i) * 2] = s
+                pcm[(s0 + i) * 2 + 1] = s
+            }
+        }
+        var body = Data(capacity: pcm.count * 2)
+        for s in pcm {
+            let u = UInt16(bitPattern: s)
+            body.append(UInt8(u & 0xff))
+            body.append(UInt8((u >> 8) & 0xff))
+        }
+        var d = Data()
+        d.append(contentsOf: Array("RIFF".utf8))
+        delayAppendLE(&d, UInt32(36 + body.count))
+        d.append(contentsOf: Array("WAVE".utf8))
+        d.append(contentsOf: Array("fmt ".utf8))
+        delayAppendLE(&d, 16)
+        delayAppendLE16(&d, 1)
+        delayAppendLE16(&d, UInt16(channels))
+        delayAppendLE(&d, UInt32(sr))
+        delayAppendLE(&d, UInt32(sr * channels * 2))
+        delayAppendLE16(&d, UInt16(channels * 2))
+        delayAppendLE16(&d, 16)
+        d.append(contentsOf: Array("data".utf8))
+        delayAppendLE(&d, UInt32(body.count))
+        d.append(body)
+        return d
+    }
+}
+
+let delayTester = DelayTestPlayer()
+
+final class DelayTrackNSView: NSView {
+    var value: Double = 0
+    var onChange: ((Double) -> Void)?
+    private(set) var isDragging = false
+    private var startValue: Double = 0
+    private var startX: CGFloat = 0
+    private var fineMode = false
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let knobW: CGFloat = 14, knobH: CGFloat = 12
+        let inset = knobW / 2
+        let usable = max(bounds.width - knobW, 1)
+        let f = min(1, max(0, (value + qinDelayLimit) / (qinDelayLimit * 2)))
+        NSColor.white.withAlphaComponent(0.22).setFill()
+        NSBezierPath(roundedRect: NSRect(x: inset, y: (bounds.height - 2.5) / 2,
+                                         width: usable, height: 2.5),
+                     xRadius: 1.25, yRadius: 1.25).fill()
+        NSColor.white.setFill()
+        NSBezierPath(roundedRect: NSRect(x: inset + CGFloat(f) * usable - knobW / 2,
+                                         y: (bounds.height - knobH) / 2,
+                                         width: knobW, height: knobH),
+                     xRadius: 4.5, yRadius: 4.5).fill()
+    }
+
+    private func value(atX x: CGFloat) -> Double {
+        let inset: CGFloat = 7
+        let usable = max(bounds.width - 14, 1)
+        let f = min(1, max(0, (x - inset) / usable))
+        return (Double(f) * qinDelayLimit * 2 - qinDelayLimit).rounded()
+    }
+
+    // 普通拖动 = 跟手；按住 Option = 1ms/pt 精调，点数值也能直接输入
+    override func mouseDown(with event: NSEvent) {
+        isDragging = true
+        let p = convert(event.locationInWindow, from: nil)
+        fineMode = event.modifierFlags.contains(.option)
+        startValue = value
+        startX = p.x
+        if !fineMode {
+            let v = value(atX: p.x)
+            value = v
+            onChange?(v)
+            needsDisplay = true
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let raw = fineMode ? startValue + Double(p.x - startX) : value(atX: p.x)
+        let v = min(qinDelayLimit, max(-qinDelayLimit, raw)).rounded()
+        if v != value {
+            value = v
+            onChange?(v)
+            needsDisplay = true
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        isDragging = false
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+}
+
+struct DelayTrack: NSViewRepresentable {
+    var value: Double
+    var onChange: (Double) -> Void
+
+    func makeNSView(context: Context) -> DelayTrackNSView {
+        let v = DelayTrackNSView()
+        v.value = value
+        v.onChange = onChange
+        return v
+    }
+
+    func updateNSView(_ v: DelayTrackNSView, context: Context) {
+        v.onChange = onChange
+        if !v.isDragging { v.value = value }
+        v.needsDisplay = true
+    }
+}
+
+private final class DelayFieldState: ObservableObject {
+    @Published var text: String
+    init(_ text: String = "") { self.text = text }
+}
+
+/// 延迟数值：点一下可以直接输入，「ms」只是后缀。回车或失焦生效。
+struct DelayValueField: View {
+    @ObservedObject var model: VolumeModel
+    let item: AudioItem
+
+    @StateObject private var state: DelayFieldState
+    @FocusState private var focused: Bool
+
+    private var value: Double { model.delay(for: item) }
+
+    init(model: VolumeModel, item: AudioItem) {
+        self.model = model
+        self.item = item
+        let n = Int(model.delay(for: item))
+        _state = StateObject(wrappedValue: DelayFieldState(n > 0 ? "+\(n)" : "\(n)"))
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            TextField("", text: $state.text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11).monospacedDigit())
+                .multilineTextAlignment(.trailing)
+                .focused($focused)
+                .onSubmit { commit() }
+                .onChange(of: focused) { on in
+                    if on {
+                        state.text = display(value)
+                        DispatchQueue.main.async {
+                            NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                        }
+                    } else {
+                        commit()
+                    }
+                }
+                .onChange(of: value) { v in
+                    if !focused { state.text = display(v) }
+                }
+                .onAppear {
+                    state.text = display(value)
+                    // 设置窗口打开时 AppKit 会自动聚焦第一个文本框；延迟输入框不该抢焦点
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if focused { focused = false }
+                    }
+                }
+            Text("ms")
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+        .frame(width: 64, height: 18, alignment: .trailing)
+        .background {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(Color.white.opacity(focused ? 0.12 : 0.07))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Color.white.opacity(focused ? 0.30 : 0), lineWidth: 0.8)
+        }
+        .help(T("点击手动填写延迟"))
+    }
+
+    private func display(_ ms: Double) -> String {
+        let n = Int(ms)
+        return n > 0 ? "+\(n)" : "\(n)"
+    }
+
+    private func commit() {
+        let cleaned = state.text
+            .replacingOccurrences(of: "ms", with: "")
+            .replacingOccurrences(of: "毫秒", with: "")
+            .replacingOccurrences(of: "−", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let raw = Double(cleaned) {
+            let v = min(qinDelayLimit, max(-qinDelayLimit, raw.rounded()))
+            model.setDelay(v, for: item)
+            state.text = display(v)
+        } else {
+            state.text = display(value)
+        }
+        if focused { focused = false }
+    }
+}
+
 // MARK: - Panel
 
 final class HUDPanel: NSPanel {
@@ -2102,7 +2756,7 @@ final class HUDController: NSObject, NSWindowDelegate {
 
     @objc private func appResigned() {
         if ProcessInfo.processInfo.environment["QIN_FORCE_MAIN"] == "1" { return }
-        hide()
+        hide(immediate: true)
     }
 
     func desiredSize() -> NSSize {
@@ -2131,16 +2785,38 @@ final class HUDController: NSObject, NSWindowDelegate {
 
     /// 按音量键时弹完整面板（和点击同一套外观），不抢焦点，过一会儿自己收
     func showCapsule(relativeTo button: NSStatusBarButton?) {
-        guard let button else { return }
         autoHideArmed = true
         model.frosted = false         // 按键弹出：高透
         if isVisible && !model.expanded {
+            // 多屏：胶囊已经开着但前台窗口换了屏幕时，跟着挪过去
+            keepCapsuleOnActiveScreen()
+            // 正在淡出时再按音量键：立即拉回，不要把这次按键吞掉
+            fadeOutWork?.cancel()
+            fadeOutWork = nil
+            model.capsuleContentOpacity = 1
+            panel?.alphaValue = 1
             scheduleCapsuleHide(after: model.capsuleSeconds)
             return
         }
         model.expanded = false
-        show(relativeTo: button, captureBackdrop: false, takeFocus: true)
+        // 胶囊要拿 key，玻璃才会按 active 状态渲染；设置窗由 delegate 保护不关
+        show(relativeTo: button, captureBackdrop: false, takeFocus: true,
+             preferredScreen: screenUnderMouse())
         scheduleCapsuleHide(after: model.capsuleSeconds)
+    }
+
+    private func keepCapsuleOnActiveScreen() {
+        guard let p = panel, p.isVisible, !model.expanded,
+              let s = screenUnderMouse() ?? screenForActiveWindow() else { return }
+        let size = desiredSize()
+        let f = NSRect(x: s.visibleFrame.maxX - size.width - 10,
+                       y: s.visibleFrame.maxY - 4 - size.height,
+                       width: size.width, height: size.height)
+        if abs(p.frame.origin.x - f.origin.x) > 0.5 || abs(p.frame.origin.y - f.origin.y) > 0.5 {
+            p.setFrame(f, display: true, animate: false)
+            currentScreen = s
+            probeCapsule(frame: f, screen: s)
+        }
     }
 
     private func scheduleCapsuleHide(after delay: TimeInterval) {
@@ -2159,16 +2835,17 @@ final class HUDController: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    func show(relativeTo button: NSStatusBarButton, captureBackdrop: Bool = true, takeFocus: Bool = true) {
+    func show(relativeTo button: NSStatusBarButton?, captureBackdrop: Bool = true, takeFocus: Bool = true,
+              preferredScreen: NSScreen? = nil) {
         model.refresh()
         let size = desiredSize()
         let p = panel ?? makePanel()
         panel = p
 
         // 状态栏图标被折叠/菜单栏重建时 button.window 可能为 nil，不能因此不显示面板
-        let buttonWindow = button.window
+        let buttonWindow = button?.window
         var screenRect: NSRect
-        if let bw = buttonWindow {
+        if let bw = buttonWindow, let button {
             let rectInWindow = button.convert(button.bounds, to: nil)
             screenRect = bw.convertToScreen(rectInWindow)
             lastStatusRect = screenRect
@@ -2182,9 +2859,10 @@ final class HUDController: NSObject, NSWindowDelegate {
         // 以鼠标所在屏幕为准，避免停用的副屏把面板放到屏幕外
         let mouse = NSEvent.mouseLocation
         let screen = (ProcessInfo.processInfo.environment["QIN_FORCE_MAIN"] == "1" ? NSScreen.screens.first : nil)
+            ?? preferredScreen
+            ?? buttonWindow?.screen
             ?? NSScreen.screens.first(where: { $0.frame.contains(mouse) })
             ?? NSScreen.screens.first
-            ?? buttonWindow?.screen
         var x = screenRect.midX - size.width / 2
         var top = screenRect.minY - 4
         if let s = screen {
@@ -2201,6 +2879,9 @@ final class HUDController: NSObject, NSWindowDelegate {
             if parts.count == 2 { forcedCG = CGPoint(x: parts[0], y: parts[1]) }
         }
         currentScreen = screen
+        if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+            NSLog("[琴瑟] panel screen=%@ mouse=%@", NSStringFromRect(screen?.frame ?? .zero), NSStringFromPoint(mouse))
+        }
 
         // 收起态（缩略图）固定贴屏幕右上角，不跟状态栏图标位置走
         if !model.expanded {
@@ -2227,6 +2908,7 @@ final class HUDController: NSObject, NSWindowDelegate {
         let wasVisible = p.isVisible && p.alphaValue > 0.02
         if !wasVisible { p.alphaValue = 0 }
         p.orderFrontRegardless()
+        if !model.expanded { probeCapsule(frame: frame, screen: screen) }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -2250,7 +2932,6 @@ final class HUDController: NSObject, NSWindowDelegate {
             await MainActor.run {
                 guard let self, !Task.isCancelled else { return }
                 self.model.backdrop = sample?.image
-                self.model.capsuleBackdrop = sample?.capsuleImage
                 self.model.backdropIsLight = sample?.isLight ?? false
                 self.model.backdropCovered = sample?.covered ?? false
                 self.model.backdropMean = sample?.surfaceMean ?? 0.3
@@ -2286,9 +2967,22 @@ final class HUDController: NSObject, NSWindowDelegate {
         p.orderFrontRegardless()
         installOutsideMonitor()
         refreshBackdrop()
+        if !model.expanded { probeCapsule(frame: p.frame, screen: p.screen ?? currentScreen) }
     }
 
-    func hide() {
+    func hide(immediate: Bool = false) {
+        if immediate {
+            fadeOutWork?.cancel()
+            fadeOutWork = nil
+            panel?.orderOut(nil)
+            model.capsuleContentOpacity = 1
+            removeOutsideMonitor()
+            capsuleHideWork?.cancel()
+            capsuleHideWork = nil
+            autoHideArmed = false
+            model.capsuleHovering = false
+            return
+        }
         if let p = panel, p.isVisible {
             if model.expanded {
                 NSAnimationContext.runAnimationGroup { ctx in
@@ -2300,17 +2994,15 @@ final class HUDController: NSObject, NSWindowDelegate {
                 fadeOutWork = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.17, execute: work)
             } else {
-                // 一次连续淡出：内容略早、玻璃随后，整体 0.30s ease-in-out
+                // 整窗淡出：不要先把内容抽掉，否则非激活窗口的玻璃会露出黑底
                 fadeOutWork?.cancel()
-                model.capsuleContentOpacity = 0
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.30
+                    ctx.duration = 0.22
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                     p.animator().alphaValue = 0
                 }
                 let out = DispatchWorkItem { [weak self] in
                     self?.panel?.orderOut(nil)
-                    // 隐藏后再复位，下次弹出不会先闪一帧空玻璃
                     self?.model.capsuleContentOpacity = 1
                 }
                 fadeOutWork = out
@@ -2346,6 +3038,37 @@ final class HUDController: NSObject, NSWindowDelegate {
 
     private var backdropTask: Task<Void, Never>?
     private var capsuleBackdropTask: Task<Void, Never>?
+    private var capsuleProbeTask: Task<Void, Never>?
+
+    /// 胶囊弹出后异步测一次后方亮度，用来决定暗底厚度；不阻塞弹出
+    private func probeCapsule(frame: NSRect, screen: NSScreen?) {
+        capsuleProbeTask?.cancel()
+        guard let screen else { return }
+        capsuleProbeTask = Task { [weak self] in
+            var sample = await BackdropCapture.probe(rect: frame, screen: screen)
+            if sample == nil, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                sample = await BackdropCapture.probe(rect: frame, screen: screen)
+            }
+            guard let sample, !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, !Task.isCancelled else { return }
+                self.model.capsuleMean = sample.mean
+                self.model.capsuleBright = sample.luma
+                self.model.capsuleBrightFraction = sample.bright
+                self.model.capsuleMeasured = true
+                let b = sample.bright
+                let t = max(0, min(1, (b - 0.10) / 0.25)) * 0.30
+                self.model.capsulePendingTint = t
+                self.model.capsulePendingValid = true
+                self.model.capsuleLastTint = t
+                if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                    NSLog("[琴瑟] capsule probe mean=%.2f luma=%.2f bright=%.2f tint=%.2f",
+                          sample.mean, sample.luma, b, t)
+                }
+            }
+        }
+    }
 
     private func backdropCaptureRect(for frame: NSRect) -> NSRect {
         var capture = frame
@@ -2411,7 +3134,7 @@ final class HUDController: NSObject, NSWindowDelegate {
         removeOutsideMonitor()
         outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let panel = self.panel, panel.isVisible else { return }
-            if !panel.frame.contains(NSEvent.mouseLocation) { self.hide() }
+            if !panel.frame.contains(NSEvent.mouseLocation) { self.hide(immediate: true) }
         }
 
         // 悬停判定用轮询（App 不在前台时 SwiftUI onHover 收不到鼠标移动）
@@ -2446,12 +3169,18 @@ fileprivate var activeMediaTap: CFMachPort?
 // MARK: - 设置窗口
 
 final class DraggableHostingView<Content: View>: NSHostingView<Content> {
-    override var mouseDownCanMoveWindow: Bool { true }
+    // 背景拖动会抢走自定义滑杆的 DragGesture；设置窗改由标题栏移动
+    override var mouseDownCanMoveWindow: Bool { false }
 }
 
 final class SettingsWindowDelegate: NSObject, NSWindowDelegate {
     var onResign: (() -> Void)?
+    var onClose: (() -> Void)?
     var shownAt: CFTimeInterval = 0
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
+    }
 
     func windowDidResignKey(_ notification: Notification) {
         // 打开面板内的文件选择/弹窗时不要误关设置窗；刚显示的头 0.6s 也忽略
@@ -2459,6 +3188,8 @@ final class SettingsWindowDelegate: NSObject, NSWindowDelegate {
             guard let self else { return }
             guard NSApp.modalWindow == nil else { return }
             guard CACurrentMediaTime() - self.shownAt > 0.6 else { return }
+            // 键盘焦点只是转到自家音量面板/胶囊时，不关设置窗
+            if NSApp.keyWindow is HUDPanel { return }
             self.onResign?()
         }
     }
@@ -2484,10 +3215,6 @@ struct SettingsView: View {
         Binding(get: { model.panelClear },
                 set: { model.panelClear = $0; qinPrefs.set($0, forKey: "qinPanelClear") })
     }
-    private var capsuleClearBinding: Binding<Bool> {
-        Binding(get: { model.capsuleClear },
-                set: { model.capsuleClear = $0; qinPrefs.set($0, forKey: "qinCapsuleClear") })
-    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -2496,6 +3223,9 @@ struct SettingsView: View {
                 usageCard
                 if model.selectedOutputItems.filter({ $0.outVolume }).count >= 2 {
                     ratioCard
+                }
+                if model.selectedOutputItems.count >= 2 {
+                    delayCard
                 }
                 deviceCard
                 appearanceCard
@@ -2529,9 +3259,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            Rectangle()
-                .fill(.clear)
-                .glassEffect(.regular, in: Rectangle())
+            VisualEffectBlur(material: .underWindowBackground)
                 .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
@@ -2940,23 +3668,99 @@ struct SettingsView: View {
         }
     }
 
+    private var delayCard: some View {
+        let devices = model.selectedOutputItems
+        return card(T("延迟"), icon: "timer") {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(T("正数延后、负数提前；多台同时输出时生效"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Text(T("拖动调整，按住 ⌥ 精细，点数值输入"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                    Text(T("测试有回声 = 有延迟，把回声那台的延迟调大"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                }
+                Spacer(minLength: 4)
+                Button { model.testDelays() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: model.delayTesting ? "waveform" : "play.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(T(model.delayTesting ? "测试中" : "测试"))
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background {
+                        Capsule().fill(Color.white.opacity(0.10))
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.selectedOutputItems.count < 2 || model.delayTesting)
+                .opacity(model.selectedOutputItems.count < 2 ? 0.4 : 1)
+                .help(T("通过聚合设备播放短促咔哒声；对齐时每下只听到一声，有回声就是有延迟"))
+            }
+            ForEach(devices) { item in
+                HStack(spacing: 8) {
+                    Image(systemName: audioSymbol(for: item))
+                        .font(.system(size: 11))
+                        .frame(width: 16)
+                        .foregroundStyle(.secondary)
+                    Text(item.name)
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { model.setDelay(model.delay(for: item) - 1, for: item) } label: {
+                        Image(systemName: "arrowtriangle.left.fill")
+                            .font(.system(size: 7, weight: .bold))
+                            .frame(width: 14, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(model.delay(for: item) <= -qinDelayLimit)
+                    .opacity(model.delay(for: item) <= -qinDelayLimit ? 0.25 : 1)
+                    .help(T("减 1 ms"))
+                    DelayTrack(value: model.delay(for: item)) { v in
+                        model.setDelay(v, for: item)
+                    }
+                    .frame(width: 104, height: 24)
+                    .help(T("慢慢拖动更精细"))
+                    Button { model.setDelay(model.delay(for: item) + 1, for: item) } label: {
+                        Image(systemName: "arrowtriangle.right.fill")
+                            .font(.system(size: 7, weight: .bold))
+                            .frame(width: 14, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(model.delay(for: item) >= qinDelayLimit)
+                    .opacity(model.delay(for: item) >= qinDelayLimit ? 0.25 : 1)
+                    .help(T("加 1 ms"))
+                    DelayValueField(model: model, item: item)
+                    Button(T("归零")) { model.setDelay(0, for: item) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, alignment: .trailing)
+                        .disabled(model.delay(for: item) == 0)
+                        .opacity(model.delay(for: item) == 0 ? 0.35 : 1)
+                }
+                .frame(height: 26)
+            }
+        }
+    }
+
     private var appearanceCard: some View {
         card(T("外观"), icon: "circle.lefthalf.filled") {
             HStack(spacing: 10) {
                 Text(T("面板玻璃")).font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer()
                 Picker("", selection: panelClearBinding) {
-                    Text(T("原生磨砂")).tag(false)
-                    Text(T("高透玻璃")).tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 160)
-            }
-            HStack(spacing: 10) {
-                Text(T("胶囊玻璃")).font(.system(size: 12)).foregroundStyle(.secondary)
-                Spacer()
-                Picker("", selection: capsuleClearBinding) {
                     Text(T("原生磨砂")).tag(false)
                     Text(T("高透玻璃")).tag(true)
                 }
@@ -3263,6 +4067,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hud = HUDController()
     var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
+    private var settingsClickMonitor: Any?
     private let settingsDelegate = SettingsWindowDelegate()
     private var donationWindow: NSWindow?
     private var donationModel: DonationModel?
@@ -3273,6 +4078,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var mediaTap: CFMachPort?
     private var mediaTapWatch: Timer?
+    private var mediaTapRetry: Timer?
+    private var mediaRunLoopSource: CFRunLoopSource?
+    private var mediaActivity: NSObjectProtocol?
 
     private func startFallbackHotKeys() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -3306,20 +4114,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startMediaKeys() {
+    private func startMediaKeys(prompt: Bool = false) {
+        mediaTapRetry?.invalidate()
+        mediaTapRetry = nil
+        // 先停掉旧 tap，避免重启后两个 tap 同时吃音量键
+        if let old = mediaTap { CGEvent.tapEnable(tap: old, enable: false) }
+        if let src = mediaRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes)
+            mediaRunLoopSource = nil
+        }
+        mediaTapWatch?.invalidate()
+        mediaTap = nil
+        activeMediaTap = nil
+
         // 请求辅助功能权限（媒体键监听需要）
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(opts)
+        let trusted: Bool
+        if prompt {
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            trusted = AXIsProcessTrustedWithOptions(opts)
+        } else {
+            trusted = AXIsProcessTrusted()
+        }
         if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
-            NSLog("[琴瑟] AX trusted=%d", trusted ? 1 : 0)
+            NSLog("[琴瑟] AX trusted=%d secureInput=%d", trusted ? 1 : 0, IsSecureEventInputEnabled() ? 1 : 0)
         }
 
         let mask = CGEventMask(1 << 14) // NX_SYSDEFINED
-        // 系统会在超时/输入时停用 tap，回调里要自己重新打开
-        activeMediaTap = nil
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let t = activeMediaTap { CGEvent.tapEnable(tap: t, enable: true) }
+                if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                    NSLog("[琴瑟] media tap disabled type=%d secure=%d", type.rawValue, IsSecureEventInputEnabled() ? 1 : 0)
+                }
                 return Unmanaged.passUnretained(event)
             }
             if type.rawValue == 14,
@@ -3330,22 +4156,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 音量/静音键自己处理，返回 nil 吃掉，系统 OSD 就不会再弹
                 let handled = (key == 0 || key == 1 || key == 7)
                 guard handled else { return Unmanaged.passUnretained(event) }
-                if isDown, let app = NSApp.delegate as? AppDelegate {
-                    let m = app.hud.model
-                    let before = m.master
-                    let target = min(1, max(0, key == 1 ? before - 0.03125 : before + 0.03125))
-                    switch key {
-                    case 0:
-                        if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: 0.03125) }
-                    case 1:
-                        if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: -0.03125) }
-                    case 7:
-                        m.toggleMute()
-                    default: break
-                    }
-                    app.hud.showCapsule(relativeTo: app.statusItem.button)
-                    if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
-                        NSLog("[琴瑟] media key=%d before=%.3f after=%.3f", key, before, m.topVolume)
+                if isDown {
+                    // 回调必须立刻返回：弹胶囊、建窗口都很慢，放在这里会让系统把 tap 超时禁掉
+                    DispatchQueue.main.async {
+                        guard let app = NSApp.delegate as? AppDelegate else { return }
+                        let started = CACurrentMediaTime()
+                        let m = app.hud.model
+                        let before = m.master
+                        let target = min(1, max(0, key == 1 ? before - 0.03125 : before + 0.03125))
+                        switch key {
+                        case 0:
+                            if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: 0.03125) }
+                        case 1:
+                            if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: -0.03125) }
+                        case 7:
+                            m.toggleMute()
+                        default: break
+                        }
+                        app.hud.showCapsule(relativeTo: app.statusItem.button)
+                        if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                            NSLog("[琴瑟] media key=%d before=%.3f after=%.3f show=%.1fms",
+                                  key, before, m.topVolume, (CACurrentMediaTime() - started) * 1000)
+                        }
                     }
                 }
                 // 音量键一律吃掉：不让系统 OSD 和其他 App 抢
@@ -3366,16 +4198,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         activeMediaTap = tap
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
+        mediaRunLoopSource = src
         CGEvent.tapEnable(tap: tap, enable: true)
-        // 定时检查，一旦被系统/其他 App 顶掉就重新打开
-        mediaTapWatch?.invalidate()
-        let watch = Timer(timeInterval: 3, repeats: true) { _ in
-            if let t = activeMediaTap, !CGEvent.tapIsEnabled(tap: t) {
+        // 1 秒检查一次；tap 被顶掉立刻重开，端口失效就重建
+        let watch = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, let t = activeMediaTap else { return }
+            if !CFMachPortIsValid(t) {
+                NSLog("[琴瑟] media tap invalid, restarting")
+                self.startMediaKeys()
+            } else if !CGEvent.tapIsEnabled(tap: t) {
                 CGEvent.tapEnable(tap: t, enable: true)
+                if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                    NSLog("[琴瑟] media tap re-enabled")
+                }
             }
         }
         RunLoop.main.add(watch, forMode: .common)
         mediaTapWatch = watch
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let a = mediaActivity { ProcessInfo.processInfo.endActivity(a) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -3427,22 +4270,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, !self.hud.isPanelShowing else { return }
             self.hud.showCapsule(relativeTo: self.statusItem.button)
         }
-        startMediaKeys()
+        mediaActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .automaticTerminationDisabled],
+            reason: "Keep volume key tap responsive"
+        )
+        startMediaKeys(prompt: true)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            // 唤醒后系统可能把事件 tap 弄失效，重建一次
+            self?.startMediaKeys()
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.global(qos: .utility).async {
+                DDCManager.shared.refresh()
+                DispatchQueue.main.async { self?.hud.model.refresh() }
+            }
+        }
         startFallbackHotKeys()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             self?.hud.model.handleFrontmost(bundleID: app?.bundleIdentifier)
+            // 切 App 后顺手检查音量键 tap：被系统/安全输入停掉时立刻恢复
+            if let t = activeMediaTap, CFMachPortIsValid(t) {
+                if !CGEvent.tapIsEnabled(tap: t) { CGEvent.tapEnable(tap: t, enable: true) }
+            } else {
+                self?.startMediaKeys()
+            }
         }
         hud.model.handleFrontmost(bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         NSApp.setActivationPolicy(.accessory)
         if ProcessInfo.processInfo.environment["QIN_SETTINGS"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.openSettings() }
         }
+        if ProcessInfo.processInfo.environment["QIN_CLOSE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { self.settingsWindow?.close() }
+        }
         if ProcessInfo.processInfo.environment["QIN_DONATE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.openDonation() }
         }
         if ProcessInfo.processInfo.environment["QIN_UPDATE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.checkForUpdates() }
+        }
+        if ProcessInfo.processInfo.environment["QIN_TESTPLAY"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.hud.model.testDelays() }
         }
         if ProcessInfo.processInfo.environment["QIN_EXPAND"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -3463,6 +4332,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let prefs = NSMenuItem(title: T("设置"), action: #selector(openSettings), keyEquivalent: ",")
         prefs.target = self
         menu.addItem(prefs)
+        let keys = NSMenuItem(title: T("重新启用音量键"), action: #selector(restartMediaKeys), keyEquivalent: "")
+        keys.target = self
+        menu.addItem(keys)
         let upd = NSMenuItem(title: T("检查更新"), action: #selector(checkForUpdates), keyEquivalent: "")
         upd.target = self
         menu.addItem(upd)
@@ -3564,21 +4436,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 窗口高度跟着设备数量走，不用滚动条
-    private func fitSettingsWindow() {
+    private func fitSettingsWindow(on screen: NSScreen? = nil) {
         guard let w = settingsWindow, let cv = w.contentView else { return }
-        let maxH = min(680, ((NSScreen.main?.visibleFrame.height ?? 900) * 0.82) - 20)
+        let target = screen ?? w.screen ?? NSScreen.main
+        let maxH = min(680, ((target?.visibleFrame.height ?? 900) * 0.82) - 20)
         let h = min(max(cv.fittingSize.height, 420), maxH)
         var frame = w.frame
         let top = frame.maxY
-        frame.size = NSSize(width: 420, height: h)
+        frame.size = NSSize(width: 460, height: h)
         frame.origin.y = top - h
         w.setFrame(frame, display: true)
+    }
+
+    private func placeSettingsWindow(force: Bool) {
+        guard let w = settingsWindow else { return }
+        guard let s = screenUnderMouse() ?? screenForActiveWindow() ?? NSScreen.main else { return }
+        fitSettingsWindow(on: s)
+        if !force, w.screen == s { return }
+        let f = s.visibleFrame
+        let size = w.frame.size
+        w.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.midY - size.height / 2))
+    }
+
+    @objc func restartMediaKeys() {
+        startMediaKeys(prompt: true)
     }
 
     @objc func openSettings() {
         var needsShow = false
         if settingsWindow == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 600),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 600),
                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "琴瑟"
             w.titleVisibility = .hidden
@@ -3586,10 +4473,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.hasShadow = false   // 外圈那圈“粗线”主要是投影，关掉只剩系统 1px 描边
-            w.isMovableByWindowBackground = true
+            w.isMovableByWindowBackground = false
             w.isReleasedWhenClosed = false
             w.level = .floating
-            w.minSize = NSSize(width: 360, height: 400)
+            w.minSize = NSSize(width: 400, height: 400)
             w.standardWindowButton(.closeButton)?.isHidden = false
             w.standardWindowButton(.miniaturizeButton)?.isHidden = true
             w.standardWindowButton(.zoomButton)?.isHidden = true
@@ -3607,12 +4494,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.settingsWindow?.close()
             }))
             settingsWindow = w
+            // 点设置窗里别的地方时，结束延迟输入框的编辑并收起蓝色选区
+            if settingsClickMonitor == nil {
+                settingsClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+                    guard let self, let win = self.settingsWindow, event.window === win else { return event }
+                    if let editor = win.firstResponder as? NSTextView {
+                        let p = editor.convert(event.locationInWindow, from: nil)
+                        if !editor.bounds.contains(p) {
+                            win.makeFirstResponder(nil)
+                        }
+                    }
+                    return event
+                }
+            }
             w.delegate = settingsDelegate
-            settingsDelegate.onResign = { [weak self] in self?.settingsWindow?.orderOut(nil) }
+            settingsDelegate.onResign = { [weak self] in
+                if ProcessInfo.processInfo.environment["QIN_FORCE_MAIN"] == "1" { return }
+                self?.hud.model.stopDelayTest()
+                self?.settingsWindow?.orderOut(nil)
+            }
+            settingsDelegate.onClose = { [weak self] in self?.hud.model.stopDelayTest() }
             DispatchQueue.main.async { [weak self] in
                 guard let self, let w = self.settingsWindow else { return }
-                self.fitSettingsWindow()
-                w.center()
+                self.placeSettingsWindow(force: true)
                 w.makeKeyAndOrderFront(nil)
             }
             needsShow = true
@@ -3620,7 +4524,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsDelegate.shownAt = CACurrentMediaTime()
         applySettingsAppearance()
         NSApp.activate(ignoringOtherApps: true)
-        if !needsShow { settingsWindow?.makeKeyAndOrderFront(nil) }
+        if !needsShow {
+            placeSettingsWindow(force: false)
+            settingsWindow?.makeKeyAndOrderFront(nil)
+        }
     }
 
     @objc func setLanguage(_ sender: NSMenuItem) {

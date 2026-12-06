@@ -22,7 +22,7 @@ Mac 菜单栏里的音量与输出控制：勾选的设备按比例分配总音�
 
 **macOS 13 起 · Apple Silicon**
 
-从 [Releases](https://github.com/0xTack/qin/releases/latest) 下载 `QIN-0.1-AppleSilicon.zip`，解压后把 `琴瑟.app` 拖进「应用程序」，打开一次。
+从 [Releases](https://github.com/0xTack/qin/releases/latest) 下载 `QIN-0.2-AppleSilicon.zip`，解压后把 `琴瑟.app` 拖进「应用程序」，打开一次。
 
 安装包是 ad-hoc 签名，没有 Apple 公证。第一次打开被拦下时，去 **系统设置 → 隐私与安全性 → 仍要打开**。ZIP 里附了 `README.html`，也可以看[按症状索引的安装说明](https://0xtack.github.io/qin/macos-open.html)。
 
