@@ -1,27 +1,55 @@
+<div align="center">
+
+<img src="site/img/appicon.png" width="104" alt="琴瑟 QIN">
+
 # 琴瑟 QIN
 
-Mac menu bar volume and output control. Pick the devices that should play, set one master volume, and each device takes its share by ratio; alerts, media and chosen apps can each go their own way. ｜ 把 Mac 的声音分给每一台设备。
+**One master volume, every device.**
 
-[Download](https://github.com/0xTack/qin/releases/latest) · [Website](https://0xtack.github.io/qin/) · macOS 13+ · Apple Silicon
+Mac menu bar volume and output control: checked devices split the master volume by ratio, alerts, media and apps each route to their own output, and a backup takes over when the first device disconnects.
 
-## 功能 · What it does
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-- 多台设备按比例分配总音量，最高归一为 100%。 ｜ Multiple devices share the master volume by ratio; the highest normalises to 100%.
-- 系统提示音、视频与音乐、指定 App 各走各的设备。 ｜ Alerts, media and chosen apps each route to their own device.
-- 输入和输出各有一套首选与备选，首选断开自动落到备选。 ｜ Input and output each keep a first device and a backup.
-- 音量加、减、静音由琴瑟接管，系统 OSD 不再弹出。 ｜ Volume up, down and mute are handled here; no system OSD.
-- 菜单栏胶囊显示总音量；点开是声音、输出、输入、设置四页。 ｜ A menu bar capsule shows the master volume and opens a four-page panel.
-- 设置只存本机，不联网，无遥测。 ｜ Settings stay on this Mac: no network, no telemetry.
+[![release](https://img.shields.io/github/v/release/0xTack/qin?color=b06a4a&label=release)](https://github.com/0xTack/qin/releases/latest)
+[![platform](https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Apple%20Silicon-b06a4a)](https://0xtack.github.io/qin/)
+[![license](https://img.shields.io/github/license/0xTack/qin?color=b06a4a)](LICENSE)
 
-## 安装 · Install
+<img src="site/img/panel.png" width="420" alt="琴瑟 sound panel">
 
-1. Download the zip from [Releases](https://github.com/0xTack/qin/releases/latest) and unzip it.
-2. Move `琴瑟.app` to Applications. Open it once; if macOS blocks it, click **Open Anyway** in System Settings → Privacy & Security.
-3. Allow QIN under System Settings → Privacy & Security → Input Monitoring if you want the volume keys.
+</div>
 
-The build is ad-hoc signed, not notarized. No data is uploaded. [安装问题 · Install help](https://0xtack.github.io/qin/macos-open.html)
+## Install
 
-## 构建 · Build
+**macOS 13+ · Apple Silicon**
+
+Download `QIN-0.1-AppleSilicon.zip` from [Releases](https://github.com/0xTack/qin/releases/latest) and unzip it. Move `琴瑟.app` to Applications, then open it once.
+
+The build is ad-hoc signed, not notarized. If macOS blocks the first launch, open **System Settings → Privacy & Security → Open Anyway**. The zip includes `README.html` with the same steps, and there is a [symptom-by-symptom install guide](https://0xtack.github.io/qin/macos-open.html).
+
+No account, no network, no telemetry.
+
+## Why
+
+A Mac can play to several outputs at once, but the system gives you one master volume and one default output. Once you use speakers, headphones and a USB interface together, every switch is a trip to System Settings.
+
+QIN keeps the plan in the menu bar: which devices play, what share each one takes, and where alerts, media and apps go.
+
+## Features
+
+- **Ratio lock** — checked devices share the master volume by weight; the highest normalises to 100%. Turning one down never silences it.
+- **Routing** — system alerts, video and music, and chosen apps can each go to a different device.
+- **First and backup** — input and output each keep a preferred device and a backup; unplug the first and sound falls back to the backup, not the system default.
+- **Only the devices you use** — choose which inputs and outputs appear in the panel; rescan when you plug something in.
+- **Volume keys** — volume up, down and mute are handled by QIN, including key-up; the system OSD no longer appears.
+- **Menu bar capsule** — the master volume lives in the menu bar; click it for the sound, output, input and settings pages.
+- **Local only** — settings, ratios and anchors stay on this Mac.
+
+## Permissions
+
+- **Input Monitoring** — needed for the volume keys.
+- **Screen Recording** — used only for the panel's background blur. Nothing is captured, saved or uploaded.
+
+## Build from source
 
 Requirements: macOS 13+, Xcode command line tools.
 
@@ -29,8 +57,15 @@ Requirements: macOS 13+, Xcode command line tools.
 ./build.sh
 ```
 
-The script compiles `Sources/main.swift` with `swiftc` and ad-hoc signs `琴瑟.app`. The app uses AppKit, SwiftUI, CoreAudio, CoreImage and ScreenCaptureKit.
+The script compiles `Sources/main.swift` with `swiftc`, builds `琴瑟.app`, and ad-hoc signs it. The app uses AppKit, SwiftUI, CoreAudio, CoreImage and ScreenCaptureKit.
 
-## 许可 · License
+## Links
 
-MIT. See [LICENSE](LICENSE).
+- [Website](https://0xtack.github.io/qin/)
+- [Release notes](https://0xtack.github.io/qin/releases.html)
+- [Install help](https://0xtack.github.io/qin/macos-open.html)
+- [All releases](https://github.com/0xTack/qin/releases)
+
+## License
+
+[MIT](LICENSE)
