@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>琴瑟 QIN · 0.2 发布记录</title>
-<meta name="description" content="琴瑟 0.2：每台设备延迟、DDC 显示器音量、胶囊跟随鼠标、更稳的音量键。1.6 MB，macOS 13 起，Apple Silicon，未签名。">
+<title>琴瑟 QIN · 0.3 发布记录</title>
+<meta name="description" content="琴瑟 0.3：胶囊音量图标分四档，和展开面板、菜单栏一致。1.6 MB，macOS 13 起，Apple Silicon，未签名。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="琴瑟 QIN · 0.2 发布记录">
-<meta property="og:description" content="每台设备延迟、DDC 音量、胶囊跟随鼠标。1.6 MB，macOS 13 起，Apple Silicon。">
+<meta property="og:title" content="琴瑟 QIN · 0.3 发布记录">
+<meta property="og:description" content="音量图标分四档，和展开面板、菜单栏一致。1.6 MB，macOS 13 起，Apple Silicon。">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
@@ -109,7 +109,7 @@
         <button type="button" data-lang="zh" aria-pressed="true">中</button>
         <button type="button" data-lang="en" aria-pressed="false">EN</button>
       </div>
-      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.2/QIN-0.2-AppleSilicon.zip" data-en="Download 0.2">下载 0.2</a>
+      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.3/QIN-0.3-AppleSilicon.zip" data-en="Download 0.3">下载 0.3</a>
     </div>
   </div>
 </header>
@@ -118,8 +118,8 @@
   <div class="wrap">
     <section class="rel-hero">
       <div class="rel-eyebrow" data-en="Release notes">发布记录</div>
-      <h1>0.2</h1>
-      <p class="rel-sub"><b data-en="Delay, DDC volume, steadier volume keys">延迟、DDC 音量、更稳的音量键</b> · 2026-12-06</p>
+      <h1>0.3</h1>
+      <p class="rel-sub"><b data-en="Four-level volume icon">音量图标分四档</b> · 2026-12-14</p>
       <p class="rel-warn" data-en="Unsigned build: the first launch needs a manual allow in System Settings → Privacy &amp; Security.">未签名构建：第一次打开需要在「系统设置 → 隐私与安全性」里手动放行。</p>
       <p class="rel-help"><a href="macos-open.html" data-en="Blocked on first launch? Find the fix →">第一次打开被拦下？按症状找解决方法 →</a></p>
     </section>
@@ -127,21 +127,17 @@
     <div class="rel-grid">
       <div class="rel-main">
         <section>
-          <h2 data-en="New">新增</h2>
+          <h2 data-en="Improved">优化</h2>
           <ul>
-            <li data-en="Per-device delay: -500 to +500 ms, with a built-in test tone to align multiple speakers.">每台设备可调延迟：-500…+500 ms，带测试音，多台扬声器可以对得更齐。</li>
-            <li data-en="DDC volume on displays that support DDC/CI; the output row becomes draggable.">支持 DDC/CI 的显示器，音量可以直接在琴瑟里拖。</li>
-            <li data-en="The capsule follows the display under the mouse; no click required.">胶囊跟随鼠标所在屏幕，多屏不用点。</li>
-            <li data-en="Pure white backgrounds darken the capsule slightly so white text stays readable.">纯白背景下胶囊会自动压深，白字看得清。</li>
+            <li data-en="The capsule volume icon now steps through four levels: muted, low, medium, high.">胶囊上的音量图标改为四档：静音、低、中、高。</li>
+            <li data-en="The capsule, the expanded panel and the menu bar now share the same thresholds.">胶囊、展开面板、菜单栏三处图标用同一套阈值，不再各显示各的。</li>
           </ul>
         </section>
         <section>
-          <h2 data-en="Fixes">修复</h2>
+          <h2 data-en="Notes">说明</h2>
           <ul>
-            <li data-en="Volume keys no longer stop occasionally.">音量键偶尔失灵。</li>
-            <li data-en="No black flash when clicking the desktop.">点桌面时胶囊闪黑。</li>
-            <li data-en="Adjusting volume no longer closes Settings.">调音量会误关设置窗。</li>
-            <li data-en="Settings background now has real blur.">设置窗背景没有模糊。</li>
+            <li data-en="0.3 only changes how the volume icon looks; features are the same as 0.2.">0.3 只改音量图标的显示，功能与 0.2 一致。</li>
+            <li data-en="Unsigned build; allow it once on first launch.">未签名构建，第一次打开需要手动放行一次。</li>
           </ul>
         </section>
 
@@ -158,7 +154,7 @@
         <section>
           <h2 data-en="Install">安装</h2>
           <ol>
-            <li data-en="Download and unzip QIN-0.2-AppleSilicon.zip.">下载并解压 QIN-0.2-AppleSilicon.zip。</li>
+            <li data-en="Download and unzip QIN-0.3-AppleSilicon.zip.">下载并解压 QIN-0.3-AppleSilicon.zip。</li>
             <li data-en="Move QIN to Applications. Open it once; if macOS blocks it, click Open Anyway.">把「琴瑟」拖进「应用程序」；第一次打开若被拦下，点「仍要打开」。</li>
             <li data-en="Allow QIN under System Settings → Privacy &amp; Security → Input Monitoring.">在「系统设置 → 隐私与安全性 → 输入监控」里允许琴瑟。</li>
           </ol>
@@ -170,17 +166,17 @@
 
       <aside class="dl-card">
         <div class="dl-title" data-en="Download · macOS">下载 · macOS</div>
-        <div class="dl-row"><span data-en="Version">版本</span><b>0.2</b></div>
-        <div class="dl-row"><span data-en="Date">日期</span><b>2026-12-06</b></div>
-        <div class="dl-row"><span data-en="File">文件</span><b>QIN-0.2-AppleSilicon.zip</b></div>
+        <div class="dl-row"><span data-en="Version">版本</span><b>0.3</b></div>
+        <div class="dl-row"><span data-en="Date">日期</span><b>2026-12-14</b></div>
+        <div class="dl-row"><span data-en="File">文件</span><b>QIN-0.3-AppleSilicon.zip</b></div>
         <div class="dl-row"><span data-en="Size">大小</span><b>1.6 MB</b></div>
         <div class="dl-row"><span data-en="System">系统</span><b>macOS 13+</b></div>
         <div class="dl-row"><span data-en="Chip">芯片</span><b>Apple Silicon</b></div>
-        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.2/QIN-0.2-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
+        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.3/QIN-0.3-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
         <p class="dl-note" data-en="Unsigned; allow it once on first launch.">未签名；第一次打开需要手动放行。</p>
         <div class="sha">
           <span>SHA-256</span>
-          <code>9226d51484379cf88de316fd59e4310490f227a6433f099b0b20fc3d5b5cf60d</code>
+          <code>b6a1a9b4f76d8344cbdd93e5819c9d19ed4b84fd0936e68152299c9220a88293</code>
         </div>
       </aside>
     </div>
@@ -191,13 +187,13 @@
   <div class="wrap foot">
     <div>
       <a class="brand" href="index.html" style="color:var(--ink)"><img src="img/appicon.png" alt="" width="26" height="26"><b>琴瑟</b><small data-en="Mac volume &amp; output">Mac 音量与输出</small></a>
-      <p style="margin:10px 0 0" data-en="0.2 · 1.6 MB · macOS 13+">0.2 版 · 1.6 MB · macOS 13 起</p>
+      <p style="margin:10px 0 0" data-en="0.3 · 1.6 MB · macOS 13+">0.3 版 · 1.6 MB · macOS 13 起</p>
     </div>
     <div style="display:flex;gap:20px;flex-wrap:wrap">
       <a href="index.html" data-en="Overview">概览</a>
       <a href="releases.html" data-en="Releases">发布记录</a>
       <a href="index.html#install" data-en="Install">安装</a>
-      <a href="https://github.com/0xTack/qin/releases/download/v0.2/QIN-0.2-AppleSilicon.zip" data-en="Download">下载</a>
+      <a href="https://github.com/0xTack/qin/releases/download/v0.3/QIN-0.3-AppleSilicon.zip" data-en="Download">下载</a>
     </div>
   </div>
   <p class="wrap" style="margin:22px auto 0">© 2026 琴瑟 QIN · <span data-en="Not affiliated with Apple.">与 Apple 无隶属关系。</span></p>
@@ -208,8 +204,8 @@
   const zhTitle = document.title;
   const desc = document.querySelector('meta[name="description"]');
   const zhDesc = desc.getAttribute('content');
-  const enTitle = "QIN · 0.2 Release Notes";
-  const enDesc = "QIN 0.2: per-device delay, DDC display volume, capsule follows the mouse, steadier volume keys. 1.6 MB, macOS 13+, Apple Silicon, unsigned.";
+  const enTitle = "QIN · 0.3 Release Notes";
+  const enDesc = "QIN 0.3: per-device delay, DDC display volume, capsule follows the mouse, steadier volume keys. 1.6 MB, macOS 13+, Apple Silicon, unsigned.";
   const items = [...document.querySelectorAll('[data-en]')];
   items.forEach(el => el.dataset.zh = el.textContent);
   const btns = [...document.querySelectorAll('.lang button')];

@@ -2102,11 +2102,13 @@ struct CapsuleView: View {
         .animation(.easeInOut(duration: 0.18), value: model.capsuleContentOpacity)
     }
 
-    /// 三种状态：静音 / 正常 / 顶格
+    /// 四档：静音 / 低 / 中（双弧）/ 高，与展开面板、菜单栏保持一致
     private var capsuleSymbol: String {
-        if model.master < 0.001 { return "speaker.slash.fill" }
-        if model.master >= 0.99 { return "speaker.wave.3.fill" }
-        return "speaker.wave.2.fill"
+        let v = model.master
+        if v < 0.001 { return "speaker.slash.fill" }
+        if v < 0.34 { return "speaker.wave.1.fill" }
+        if v < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
     }
 
 
