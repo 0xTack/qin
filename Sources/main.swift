@@ -4231,7 +4231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] _ in self?.updateStatusIcon(volumeChanging: true) }
             .store(in: &cancellables)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "琴瑟")
+            button.image = NSImage(systemSymbolName: "speaker.slash.fill", accessibilityDescription: "琴瑟")
+            updateStatusIcon()
             button.toolTip = nil
             button.target = self
             button.action = #selector(onStatusClick)
@@ -4406,29 +4407,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private var iconResetWork: DispatchWorkItem?
-
-    /// 调音量时短暂显示档位（1/2/3 格），1.6s 后回到当前设备图标
+    /// 菜单栏常驻四档：静音 / 低（单弧）/ 中（双弧）/ 高（三弧），不再回落到设备图标
     private func updateStatusIcon(volumeChanging: Bool = false) {
         let v = hud.model.topVolume
-        let showLevel = volumeChanging
         let name: String
         if v < 0.001 {
             name = "speaker.slash.fill"
-        } else if showLevel {
-            if v < 0.34 { name = "speaker.wave.1.fill" }
-            else if v < 0.67 { name = "speaker.wave.2.fill" }
-            else { name = "speaker.wave.3.fill" }
+        } else if v < 0.34 {
+            name = "speaker.wave.1.fill"
+        } else if v < 0.67 {
+            name = "speaker.wave.2.fill"
         } else {
-            name = hud.model.topVolumeSymbol
+            name = "speaker.wave.3.fill"
         }
         statusItem.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "琴瑟")
-        if volumeChanging {
-            iconResetWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.updateStatusIcon() }
-            iconResetWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
-        }
     }
 
     private func applySettingsAppearance() {
