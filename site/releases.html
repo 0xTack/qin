@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>琴瑟 QIN · 0.31 发布记录</title>
-<meta name="description" content="琴瑟 0.31：菜单栏音量图标常驻四档，调完音量不再变回没弧的喇叭。1.6 MB，macOS 13 起，Apple Silicon，未签名。">
+<title>琴瑟 QIN · 0.32 发布记录</title>
+<meta name="description" content="琴瑟 0.32：修复无线键盘和第三方键盘的音量键、静音键。1.6 MB，macOS 13 起，Apple Silicon，未签名。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="琴瑟 QIN · 0.31 发布记录">
-<meta property="og:description" content="菜单栏音量图标常驻四档。1.6 MB，macOS 13 起，Apple Silicon。">
+<meta property="og:title" content="琴瑟 QIN · 0.32 发布记录">
+<meta property="og:description" content="无线键盘和第三方键盘的音量键、静音键也能用了。1.6 MB，macOS 13 起，Apple Silicon。">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
@@ -109,7 +109,7 @@
         <button type="button" data-lang="zh" aria-pressed="true">中</button>
         <button type="button" data-lang="en" aria-pressed="false">EN</button>
       </div>
-      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.31/QIN-0.31-AppleSilicon.zip" data-en="Download 0.31">下载 0.31</a>
+      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.32/QIN-0.32-AppleSilicon.zip" data-en="Download 0.32">下载 0.32</a>
     </div>
   </div>
 </header>
@@ -118,8 +118,8 @@
   <div class="wrap">
     <section class="rel-hero">
       <div class="rel-eyebrow" data-en="Release notes">发布记录</div>
-      <h1>0.31</h1>
-      <p class="rel-sub"><b data-en="Four-level volume icon in the menu bar">菜单栏音量图标常驻四档</b> · 2026-12-15</p>
+      <h1>0.32</h1>
+      <p class="rel-sub"><b data-en="Volume keys work on wireless keyboards">无线键盘的音量键也能用了</b> · 2026-12-16</p>
       <p class="rel-warn" data-en="Unsigned build: the first launch needs a manual allow in System Settings → Privacy &amp; Security.">未签名构建：第一次打开需要在「系统设置 → 隐私与安全性」里手动放行。</p>
       <p class="rel-help"><a href="macos-open.html" data-en="Blocked on first launch? Find the fix →">第一次打开被拦下？按症状找解决方法 →</a></p>
     </section>
@@ -127,16 +127,16 @@
     <div class="rel-grid">
       <div class="rel-main">
         <section>
-          <h2 data-en="Improved">优化</h2>
+          <h2 data-en="Fixed">修复</h2>
           <ul>
-            <li data-en="The menu bar icon now always shows four volume levels: muted, low, medium, high.">菜单栏图标改为常驻四档：静音（斜杠）、低音量（一道弧）、中间音量（两道弧）、高音量（三道弧）。</li>
-            <li data-en="It no longer reverts to a plain speaker icon 1.6 seconds after you adjust the volume.">调完音量后不再在 1.6 秒后变回没有弧的喇叭图标。</li>
+            <li data-en="Volume and mute keys now work on wireless and third-party keyboards that send F16–F18 key presses instead of standard media-key events.">部分无线 / 第三方键盘的音量键、静音键现在也能用了：这些键发出的是 F16–F18 普通按键。</li>
+            <li data-en="Standard media-key keyboards keep working as before; nothing else changed.">标准媒体键键盘保持原样，其他功能不变。</li>
           </ul>
         </section>
         <section>
           <h2 data-en="Notes">说明</h2>
           <ul>
-            <li data-en="0.31 only changes the menu bar icon; features are the same as 0.3.">0.31 只改菜单栏图标的显示，功能与 0.3 一致。</li>
+            <li data-en="0.32 only fixes keyboard volume keys; features are the same as 0.32.">0.32 只修复键盘音量键，功能与 0.32 一致。</li>
             <li data-en="Unsigned build; allow it once on first launch.">未签名构建，第一次打开需要手动放行一次。</li>
           </ul>
         </section>
@@ -154,7 +154,7 @@
         <section>
           <h2 data-en="Install">安装</h2>
           <ol>
-            <li data-en="Download and unzip QIN-0.31-AppleSilicon.zip.">下载并解压 QIN-0.31-AppleSilicon.zip。</li>
+            <li data-en="Download and unzip QIN-0.32-AppleSilicon.zip.">下载并解压 QIN-0.32-AppleSilicon.zip。</li>
             <li data-en="Move QIN to Applications. Open it once; if macOS blocks it, click Open Anyway.">把「琴瑟」拖进「应用程序」；第一次打开若被拦下，点「仍要打开」。</li>
             <li data-en="Allow QIN under System Settings → Privacy &amp; Security → Input Monitoring.">在「系统设置 → 隐私与安全性 → 输入监控」里允许琴瑟。</li>
           </ol>
@@ -166,17 +166,17 @@
 
       <aside class="dl-card">
         <div class="dl-title" data-en="Download · macOS">下载 · macOS</div>
-        <div class="dl-row"><span data-en="Version">版本</span><b>0.31</b></div>
-        <div class="dl-row"><span data-en="Date">日期</span><b>2026-12-15</b></div>
-        <div class="dl-row"><span data-en="File">文件</span><b>QIN-0.31-AppleSilicon.zip</b></div>
+        <div class="dl-row"><span data-en="Version">版本</span><b>0.32</b></div>
+        <div class="dl-row"><span data-en="Date">日期</span><b>2026-12-16</b></div>
+        <div class="dl-row"><span data-en="File">文件</span><b>QIN-0.32-AppleSilicon.zip</b></div>
         <div class="dl-row"><span data-en="Size">大小</span><b>1.6 MB</b></div>
         <div class="dl-row"><span data-en="System">系统</span><b>macOS 13+</b></div>
         <div class="dl-row"><span data-en="Chip">芯片</span><b>Apple Silicon</b></div>
-        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.31/QIN-0.31-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
+        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.32/QIN-0.32-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
         <p class="dl-note" data-en="Unsigned; allow it once on first launch.">未签名；第一次打开需要手动放行。</p>
         <div class="sha">
           <span>SHA-256</span>
-          <code>b4b8dae169b6da13fcd50d03bb1722d3e3e9df84afdbf22cc2d7659f9f8833ed</code>
+          <code>b3830279c3fa07f79451bcf37910b7964884ba2d7237c3cfee57425bdfad8b7c</code>
         </div>
       </aside>
     </div>
@@ -187,13 +187,13 @@
   <div class="wrap foot">
     <div>
       <a class="brand" href="index.html" style="color:var(--ink)"><img src="img/appicon.png" alt="" width="26" height="26"><b>琴瑟</b><small data-en="Mac volume &amp; output">Mac 音量与输出</small></a>
-      <p style="margin:10px 0 0" data-en="0.31 · 1.6 MB · macOS 13+">0.31 版 · 1.6 MB · macOS 13 起</p>
+      <p style="margin:10px 0 0" data-en="0.32 · 1.6 MB · macOS 13+">0.32 版 · 1.6 MB · macOS 13 起</p>
     </div>
     <div style="display:flex;gap:20px;flex-wrap:wrap">
       <a href="index.html" data-en="Overview">概览</a>
       <a href="releases.html" data-en="Releases">发布记录</a>
       <a href="index.html#install" data-en="Install">安装</a>
-      <a href="https://github.com/0xTack/qin/releases/download/v0.31/QIN-0.31-AppleSilicon.zip" data-en="Download">下载</a>
+      <a href="https://github.com/0xTack/qin/releases/download/v0.32/QIN-0.32-AppleSilicon.zip" data-en="Download">下载</a>
     </div>
   </div>
   <p class="wrap" style="margin:22px auto 0">© 2026 琴瑟 QIN · <span data-en="Not affiliated with Apple.">与 Apple 无隶属关系。</span></p>
@@ -204,8 +204,8 @@
   const zhTitle = document.title;
   const desc = document.querySelector('meta[name="description"]');
   const zhDesc = desc.getAttribute('content');
-  const enTitle = "QIN · 0.31 Release Notes";
-  const enDesc = "QIN 0.31: the menu bar volume icon always shows four levels. 1.6 MB, macOS 13+, Apple Silicon, unsigned.";
+  const enTitle = "QIN · 0.32 Release Notes";
+  const enDesc = "QIN 0.32: volume and mute keys now work on wireless and third-party keyboards. 1.6 MB, macOS 13+, Apple Silicon, unsigned.";
   const items = [...document.querySelectorAll('[data-en]')];
   items.forEach(el => el.dataset.zh = el.textContent);
   const btns = [...document.querySelectorAll('.lang button')];

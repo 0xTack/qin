@@ -4141,7 +4141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("[琴瑟] AX trusted=%d secureInput=%d", trusted ? 1 : 0, IsSecureEventInputEnabled() ? 1 : 0)
         }
 
-        let mask = CGEventMask(1 << 14) // NX_SYSDEFINED
+        // NX_SYSDEFINED + 普通按键：部分无线键盘的音量键发 F16/F17/F18 的 keyDown，不是媒体事件
+        let mask = CGEventMask(1 << 14) | CGEventMask(1 << CGEventType.keyDown.rawValue) | CGEventMask(1 << CGEventType.keyUp.rawValue)
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let t = activeMediaTap { CGEvent.tapEnable(tap: t, enable: true) }
@@ -4150,42 +4151,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return Unmanaged.passUnretained(event)
             }
+            let key: Int
+            let isDown: Bool
             if type.rawValue == 14,
                let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 {
                 let data1 = ns.data1
-                let key = (data1 >> 16) & 0xFF
-                let isDown = (data1 & 0x0100) == 0
+                key = Int((data1 >> 16) & 0xFF)
+                isDown = (data1 & 0x0100) == 0
                 // 音量/静音键自己处理，返回 nil 吃掉，系统 OSD 就不会再弹
-                let handled = (key == 0 || key == 1 || key == 7)
-                guard handled else { return Unmanaged.passUnretained(event) }
-                if isDown {
-                    // 回调必须立刻返回：弹胶囊、建窗口都很慢，放在这里会让系统把 tap 超时禁掉
-                    DispatchQueue.main.async {
-                        guard let app = NSApp.delegate as? AppDelegate else { return }
-                        let started = CACurrentMediaTime()
-                        let m = app.hud.model
-                        let before = m.master
-                        let target = min(1, max(0, key == 1 ? before - 0.03125 : before + 0.03125))
-                        switch key {
-                        case 0:
-                            if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: 0.03125) }
-                        case 1:
-                            if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: -0.03125) }
-                        case 7:
-                            m.toggleMute()
-                        default: break
-                        }
-                        app.hud.showCapsule(relativeTo: app.statusItem.button)
-                        if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
-                            NSLog("[琴瑟] media key=%d before=%.3f after=%.3f show=%.1fms",
-                                  key, before, m.topVolume, (CACurrentMediaTime() - started) * 1000)
-                        }
+                guard key == 0 || key == 1 || key == 7 else { return Unmanaged.passUnretained(event) }
+            } else if type == .keyDown || type == .keyUp {
+                // 带 fn 的 F17(64)=音量-、F18(79)=音量+、F16(106)=静音
+                let code = event.getIntegerValueField(.keyboardEventKeycode)
+                switch code {
+                case 79: key = 0
+                case 64: key = 1
+                case 106: key = 7
+                default: return Unmanaged.passUnretained(event)
+                }
+                isDown = type == .keyDown
+            } else {
+                return Unmanaged.passUnretained(event)
+            }
+            if isDown {
+                // 回调必须立刻返回：弹胶囊、建窗口都很慢，放在这里会让系统把 tap 超时禁掉
+                DispatchQueue.main.async {
+                    guard let app = NSApp.delegate as? AppDelegate else { return }
+                    let started = CACurrentMediaTime()
+                    let m = app.hud.model
+                    let before = m.master
+                    let target = min(1, max(0, key == 1 ? before - 0.03125 : before + 0.03125))
+                    switch key {
+                    case 0:
+                        if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: 0.03125) }
+                    case 1:
+                        if !m.setMasterVerified(target) { _ = m.adjustDefaultOutputVolume(by: -0.03125) }
+                    case 7:
+                        m.toggleMute()
+                    default: break
+                    }
+                    app.hud.showCapsule(relativeTo: app.statusItem.button)
+                    if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
+                        NSLog("[琴瑟] media key=%d before=%.3f after=%.3f show=%.1fms",
+                              key, before, m.topVolume, (CACurrentMediaTime() - started) * 1000)
                     }
                 }
-                // 音量键一律吃掉：不让系统 OSD 和其他 App 抢
-                return nil
-            }
-            return Unmanaged.passUnretained(event)
+        }
+            // 音量键一律吃掉：不让系统 OSD 和其他 App 抢
+            return nil
         }
         guard let tap = CGEvent.tapCreate(tap: .cghidEventTap,
                                           place: .headInsertEventTap,
