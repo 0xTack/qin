@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>琴瑟 QIN · 0.33 发布记录</title>
-<meta name="description" content="琴瑟 0.33：AirPods 等蓝牙设备电量显示，设置里一键修复显示器无声，图标状态统一。1.6 MB，macOS 13 起，Apple Silicon，未签名。">
+<title>琴瑟 QIN · 0.4 发布记录</title>
+<meta name="description" content="琴瑟 0.4：蓝牙电量、显示器无声一键修复、自定义聚合与更快的设备切换。1.7 MB，macOS 13 起，Apple Silicon，未签名。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="琴瑟 QIN · 0.33 发布记录">
-<meta property="og:description" content="AirPods 等蓝牙设备显示电量，外接显示器无声可一键修复。1.6 MB，macOS 13 起，Apple Silicon。">
+<meta property="og:title" content="琴瑟 QIN · 0.4 发布记录">
+<meta property="og:description" content="蓝牙电量、显示器一键修复、自定义聚合与更快的设备切换。1.7 MB，macOS 13 起，Apple Silicon。">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
@@ -109,7 +109,7 @@
         <button type="button" data-lang="zh" aria-pressed="true">中</button>
         <button type="button" data-lang="en" aria-pressed="false">EN</button>
       </div>
-      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.33/QIN-0.33-AppleSilicon.zip" data-en="Download 0.33">下载 0.33</a>
+      <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.4/QIN-0.4-AppleSilicon.zip" data-en="Download 0.4">下载 0.4</a>
     </div>
   </div>
 </header>
@@ -118,8 +118,8 @@
   <div class="wrap">
     <section class="rel-hero">
       <div class="rel-eyebrow" data-en="Release notes">发布记录</div>
-      <h1>0.33</h1>
-      <p class="rel-sub"><b data-en="AirPods battery &amp; one-click fix for silent displays">AirPods 电量与显示器无声一键修复</b> · 2026-12-19</p>
+      <h1>0.4</h1>
+      <p class="rel-sub"><b data-en="Bluetooth battery, custom aggregates &amp; faster device switching">蓝牙电量、自定义聚合与更快的设备切换</b> · 2026-12-19</p>
       <p class="rel-warn" data-en="Unsigned build: the first launch needs a manual allow in System Settings → Privacy &amp; Security.">未签名构建：第一次打开需要在「系统设置 → 隐私与安全性」里手动放行。</p>
       <p class="rel-help"><a href="macos-open.html" data-en="Blocked on first launch? Find the fix →">第一次打开被拦下？按症状找解决方法 →</a></p>
     </section>
@@ -129,25 +129,43 @@
         <section>
           <h2 data-en="Added">新增</h2>
           <ul>
-            <li data-en="Bluetooth battery levels: AirPods and other battery-reporting devices show a battery icon and percentage in the panel output/input lists and the settings device list (left and right separately, plus case level when available), refreshed every 20 seconds.">蓝牙设备电量：AirPods 等支持电量上报的蓝牙设备，在面板输出/输入列表和设置设备列表显示电池图标与电量（左右耳分别显示，支持时附带充电盒电量），每 20 秒自动刷新。</li>
-            <li data-en="Settings → Devices adds a one-click fix for silent displays: it resets HDMI/DisplayPort display audio sample rate (44100↔48000 re-handshake) and shows the result.">设置 → 设备新增「显示器无声 · 一键修复」：重置 HDMI/DisplayPort 显示器音频采样率（44100↔48000 重握手），修复外接显示器不出声，并显示修复结果。</li>
+            <li data-en="Bluetooth battery levels: AirPods and other battery-reporting Bluetooth devices show left/right and case levels (separately when available) in the panel output/input lists and the settings device list, refreshed automatically.">蓝牙设备电量：AirPods 等支持电量上报的蓝牙设备，在面板输出/输入列表和设置设备列表显示左右耳与充电盒电量（支持时分别显示），自动刷新。</li>
+            <li data-en="Settings → Devices adds a one-click fix for silent displays: resets HDMI/DisplayPort display audio sample rate (44100↔48000 re-handshake) and shows the result.">设置 → 设备新增「显示器无声 · 一键修复」：重置 HDMI/DisplayPort 显示器音频采样率（44100↔48000 重握手），修复外接显示器不出声，并显示修复结果。</li>
+            <li data-en="The Aggregate section becomes full custom aggregate management: within one parent section, each group has its own Aggregate devices and Mix ratios sub-sections, with create, rename (click name or pencil) and delete.">「聚合」板块升级为完整的自定义聚合管理：在同一个大板块内按组分别管理「聚合对象」与「聚合比例」，支持新建多个聚合、点名称或铅笔重命名、删除。</li>
+            <li data-en="Each group picks its own members and mix ratios; priority, backup and usage menus list groups by name, and choosing one checks its devices and applies it automatically. Existing single-aggregate settings migrate into the first group.">每个聚合组可独立勾选成员、启用并设置各自的比例；首选、备选和用途下拉按聚合名称列出，选择后自动勾选该组设备并生效；旧版单一聚合设置自动迁移为第一个聚合组。</li>
           </ul>
         </section>
         <section>
           <h2 data-en="Improved">优化</h2>
           <ul>
-            <li data-en="Menu bar and capsule icons are now unified: a single output shows its device icon, multiple outputs show four volume levels; mute always shows the slashed speaker and max volume always shows three waves, single or multi.">菜单栏与胶囊图标统一：单设备显示该设备类型图标，多设备按音量显示四档；静音固定显示斜杠喇叭、最大音量固定显示三弧，不分单/多设备。</li>
-            <li data-en="Capsule, menu bar and expanded panel share the same volume state; capsule dragging now works for DDC displays.">胶囊与菜单栏、展开面板共用同一音量状态；修复胶囊拖动对 DDC 显示器不生效的问题。</li>
+            <li data-en="Menu bar and capsule icons are unified: a single device shows its device icon, multiple devices show four volume levels; mute always shows the slashed speaker and max volume always shows three waves, single or multi.">菜单栏与胶囊图标统一：单设备显示该设备类型图标，多设备按音量显示四档；静音固定显示斜杠喇叭、最大音量固定显示三弧，不分单/多设备。</li>
+            <li data-en="Capsule, menu bar and expanded panel share the same volume state; capsule dragging now works for DDC displays.">胶囊与菜单栏、展开面板共用同一音量状态；胶囊拖动支持 DDC 显示器音量。</li>
+            <li data-en="Cleaner Bluetooth battery layout: battery icon removed, text only (left, right and case levels shown separately), no truncation.">蓝牙电量排版更清爽：去掉电池图标，只保留文字（左右耳与充电盒电量分别显示），数值不再被截断。</li>
+            <li data-en="Faster battery refresh: immediate on panel/capsule open, then every 0.3s for devices and every 0.6s for Bluetooth state and battery while open; case level appears without closing and reopening.">蓝牙电量刷新更快：打开面板或胶囊立即刷新，打开期间设备列表每 0.3 秒、蓝牙状态与电量每 0.6 秒复核；开盖或取出耳机后，盒电量不用退出重开就能看到。</li>
+            <li data-en="The device list refreshes immediately on Bluetooth connect/disconnect; if the system audio device has not vanished yet, the panel hides it first and resizes automatically when rows change.">蓝牙耳机接入或断开时设备列表立即刷新；系统音频设备还没消失时，面板先按蓝牙断开状态隐藏该设备，行数变化自动同步面板高度。</li>
+            <li data-en="Connecting or disconnecting Bluetooth devices such as AirPods no longer pops up the volume capsule, avoiding overlap with the system's own animation; volume keys still show it as usual.">AirPods 等蓝牙设备连接或断开时不再弹出音量胶囊，避免和系统自带的连接动画重复；调音量仍照常弹出。</li>
+            <li data-en="A preferred output such as Bluetooth headphones switches in as soon as it connects, even while an aggregate is active; the backup takes over only when the preferred output was actually in use. Preferred aggregate groups work by online members.">首选输出设备（如蓝牙耳机）接入时立即切换，即使当前正在聚合输出；只有断开时确实在用首选，才按备选接管；聚合组首选按在线成员判断。</li>
+            <li data-en="More reliable input priority: the preferred/backup input is kept while available; when a newly connected device such as AirPods is auto-selected by macOS as the default microphone, the previous input is restored (manual picks are left alone for 8 seconds).">输入优先级更可靠：首选/备选输入在位时保持默认输入；新接入设备（如 AirPods）被系统自动切为默认麦克风时自动恢复原输入，手动点选输入后 8 秒内不干预。</li>
+          </ul>
+        </section>
+        <section>
+          <h2 data-en="Fixed">修复</h2>
+          <ul>
+            <li data-en="A selected Bluetooth device that disconnects stays visible as “AirPods (disconnected)” and similar names in preferred/backup instead of turning into “None”.">已选但已断开的蓝牙设备在首选/备选里保留显示为「AirPods（未连接）」等名称，不再变成「不指定」。</li>
+            <li data-en="A disconnected preferred device always shows the last known correct name instead of being overwritten with “Unnamed device”.">断开的首选设备始终显示此前记住的正确名称，不再被「未命名设备」覆盖。</li>
+            <li data-en="Fixed the panel still showing a Bluetooth device as connected after it had disconnected.">修复蓝牙已断开、面板却仍显示该设备为已连接的问题。</li>
+            <li data-en="Fixed the aggregate name being auto-focused and fully selected when opening settings; it now renames by clicking the name or pencil icon.">修复打开设置时聚合名称被自动聚焦全选的问题；改为点击名称或铅笔图标重命名。</li>
+            <li data-en="Fixed preferred devices not taking effect while an aggregate output was active.">修复首选设备在聚合输出状态下不生效的问题。</li>
           </ul>
         </section>
         <section>
           <h2 data-en="Notes">说明</h2>
           <ul>
+            <li data-en="0.4 collects all changes since 0.32 (including the released 0.33 content and current 0.4 work).">0.4 汇总 0.32 之后的所有更新（包含 0.33 已发布内容与当前 0.4 改动）。</li>
             <li data-en="Unsigned build; allow it once on first launch.">未签名构建，第一次打开需要手动放行一次。</li>
             <li data-en="macOS 13+, Apple Silicon.">macOS 13 起，Apple Silicon。</li>
           </ul>
         </section>
-
         <section>
           <h2 data-en="Known issues">已知问题</h2>
           <ul>
@@ -157,11 +175,10 @@
             <li data-en="Apple Silicon only; there is no Intel build yet.">只有 Apple Silicon 构建，暂不支持 Intel。</li>
           </ul>
         </section>
-
         <section>
           <h2 data-en="Install">安装</h2>
           <ol>
-            <li data-en="Download and unzip QIN-0.33-AppleSilicon.zip.">下载并解压 QIN-0.33-AppleSilicon.zip。</li>
+            <li data-en="Download and unzip QIN-0.4-AppleSilicon.zip.">下载并解压 QIN-0.4-AppleSilicon.zip。</li>
             <li data-en="Move QIN to Applications. Open it once; if macOS blocks it, click Open Anyway.">把「琴瑟」拖进「应用程序」；第一次打开若被拦下，点「仍要打开」。</li>
             <li data-en="Allow QIN under System Settings → Privacy &amp; Security → Input Monitoring.">在「系统设置 → 隐私与安全性 → 输入监控」里允许琴瑟。</li>
           </ol>
@@ -173,17 +190,17 @@
 
       <aside class="dl-card">
         <div class="dl-title" data-en="Download · macOS">下载 · macOS</div>
-        <div class="dl-row"><span data-en="Version">版本</span><b>0.33</b></div>
+        <div class="dl-row"><span data-en="Version">版本</span><b>0.4</b></div>
         <div class="dl-row"><span data-en="Date">日期</span><b>2026-12-19</b></div>
-        <div class="dl-row"><span data-en="File">文件</span><b>QIN-0.33-AppleSilicon.zip</b></div>
-        <div class="dl-row"><span data-en="Size">大小</span><b>1.6 MB</b></div>
+        <div class="dl-row"><span data-en="File">文件</span><b>QIN-0.4-AppleSilicon.zip</b></div>
+        <div class="dl-row"><span data-en="Size">大小</span><b>1.7 MB</b></div>
         <div class="dl-row"><span data-en="System">系统</span><b>macOS 13+</b></div>
         <div class="dl-row"><span data-en="Chip">芯片</span><b>Apple Silicon</b></div>
-        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.33/QIN-0.33-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
+        <a class="btn primary" href="https://github.com/0xTack/qin/releases/download/v0.4/QIN-0.4-AppleSilicon.zip" data-en="Download for macOS">下载 macOS 版</a>
         <p class="dl-note" data-en="Unsigned; allow it once on first launch.">未签名；第一次打开需要手动放行。</p>
         <div class="sha">
           <span>SHA-256</span>
-          <code>5b00a5559af8c74a4c57ebeb4717fe0cc1e2b5de20e5327309fcab6d631b1505</code>
+          <code>010d1fc67ae7e87c1a766c20747703a7b8b233499b0501ddb115146851a09a51</code>
         </div>
       </aside>
     </div>
@@ -194,13 +211,13 @@
   <div class="wrap foot">
     <div>
       <a class="brand" href="index.html" style="color:var(--ink)"><img src="img/appicon.png" alt="" width="26" height="26"><b>琴瑟</b><small data-en="Mac volume &amp; output">Mac 音量与输出</small></a>
-      <p style="margin:10px 0 0" data-en="0.33 · 1.6 MB · macOS 13+">0.33 版 · 1.6 MB · macOS 13 起</p>
+      <p style="margin:10px 0 0" data-en="0.4 · 1.7 MB · macOS 13+">0.4 版 · 1.7 MB · macOS 13 起</p>
     </div>
     <div style="display:flex;gap:20px;flex-wrap:wrap">
       <a href="index.html" data-en="Overview">概览</a>
       <a href="releases.html" data-en="Releases">发布记录</a>
       <a href="index.html#install" data-en="Install">安装</a>
-      <a href="https://github.com/0xTack/qin/releases/download/v0.33/QIN-0.33-AppleSilicon.zip" data-en="Download">下载</a>
+      <a href="https://github.com/0xTack/qin/releases/download/v0.4/QIN-0.4-AppleSilicon.zip" data-en="Download">下载</a>
     </div>
   </div>
   <p class="wrap" style="margin:22px auto 0">© 2026 琴瑟 QIN · <span data-en="Not affiliated with Apple.">与 Apple 无隶属关系。</span></p>
@@ -211,8 +228,8 @@
   const zhTitle = document.title;
   const desc = document.querySelector('meta[name="description"]');
   const zhDesc = desc.getAttribute('content');
-  const enTitle = "QIN · 0.33 Release Notes";
-  const enDesc = "QIN 0.33: AirPods battery levels, a one-click fix for silent displays, and unified menu bar icons. 1.6 MB, macOS 13+, Apple Silicon, unsigned.";
+  const enTitle = "QIN · 0.4 Release Notes";
+  const enDesc = "QIN 0.4: Bluetooth battery, one-click silent display fix, custom aggregates and faster device switching. 1.7 MB, macOS 13+, Apple Silicon, unsigned.";
   const items = [...document.querySelectorAll('[data-en]')];
   items.forEach(el => el.dataset.zh = el.textContent);
   const btns = [...document.querySelectorAll('.lang button')];

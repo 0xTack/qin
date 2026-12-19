@@ -59,6 +59,23 @@ let qinEnglish: [String: String] = [
     "重握手失败，请检查 HDMI 连接": "Re-handshake failed — check the HDMI connection",
     "已修复：": "Fixed: ",
     "盒": "Case",
+    "聚合对象": "Aggregate devices",
+    "未找到输出设备": "No output device found",
+    "先在聚合对象里勾选支持音量的设备": "Pick devices with adjustable volume under Aggregate devices first",
+    "聚合对象与聚合比例按组管理": "Manage aggregate devices and ratios per group",
+    "勾选要一起出声的设备；在首选、备选或用途里选「聚合」时自动勾选这些设备": "Pick the devices that play together; choosing Aggregate in priority or usage checks them automatically",
+    "至少勾选 2 台设备，聚合才会生效": "Pick at least 2 devices for Aggregate to take effect",
+    "锁定聚合对象": "Lock aggregate devices",
+    "聚合名称": "Aggregate name",
+    "点击重命名聚合": "Click to rename aggregate",
+    "新建聚合": "New aggregate",
+    "自定义聚合对象与比例：点「聚合」时自动勾选这组设备": "Customize aggregate devices and ratios: choosing an aggregate checks this group automatically",
+    "删除聚合": "Delete aggregate",
+    "（需勾选 2 台以上）": " (select 2+ devices)",
+    "按比例分配主音量": "Share master volume by ratio",
+    "锁定后不可修改，手动多选也不会覆盖这组对象": "When locked, these devices cannot be edited or overwritten by manual multi-select",
+    "（未连接）": " (disconnected)",
+    "已断开设备": "Disconnected device",
     "输入": "Input",
     "输出": "Output",
     "外观": "Appearance",
@@ -110,8 +127,8 @@ func T(_ zh: String) -> String {
 }
 
 func qinAggLabel(_ n: Int) -> String {
-    if n >= 2 { return qinIsEN ? "Aggregate (\(n))" : "聚合（已选 \(n) 台）" }
-    return qinIsEN ? "Aggregate (current)" : "聚合（当前已选）"
+    if n >= 2 { return qinIsEN ? "Aggregate (\(n) selected)" : "聚合（已选 \(n) 台）" }
+    return qinIsEN ? "Aggregate (select 2+ outputs)" : "聚合（需勾选 2 台以上）"
 }
 
 
@@ -660,44 +677,39 @@ struct BluetoothBattery: Equatable {
     var right: Int?
     var single: Int?
     var caseLevel: Int?
-
-    /// 图标档位：双耳取较低的一侧，单值直接用，最后退回充电盒
-    var iconPercent: Int {
-        single ?? [left, right].compactMap { $0 }.min() ?? caseLevel ?? 0
-    }
 }
 
-func batterySymbol(for percent: Int) -> String {
-    if percent >= 90 { return "battery.100" }
-    if percent >= 65 { return "battery.75" }
-    if percent >= 35 { return "battery.50" }
-    if percent >= 10 { return "battery.25" }
-    return "battery.0"
-}
-
-func batteryText(_ b: BluetoothBattery, compact: Bool = false) -> String {
+func batteryText(_ b: BluetoothBattery) -> String {
     var parts: [String] = []
-    let sep = compact ? " " : " · "
     if let s = b.single { parts.append("\(s)%") }
-    if let l = b.left { parts.append(compact ? "L\(l)%" : "L \(l)%") }
-    if let r = b.right { parts.append(compact ? "R\(r)%" : "R \(r)%") }
-    if let c = b.caseLevel { parts.append(compact ? "\(T("盒"))\(c)%" : "\(T("盒")) \(c)%") }
-    return parts.joined(separator: sep)
+    if let l = b.left { parts.append("L \(l)%") }
+    if let r = b.right { parts.append("R \(r)%") }
+    if let c = b.caseLevel { parts.append("\(T("盒")) \(c)%") }
+    return parts.joined(separator: " · ")
 }
 
-/// 读取当前已连接的蓝牙设备电量；键：归一化 MAC 与 "name:<名称小写>"
-func fetchBluetoothBatteries() -> [String: BluetoothBattery] {
+/// 蓝牙快照：已连接设备的电量 + 配对设备名称（含未连接，用来显示已选但断开的设备名）
+struct BluetoothSnapshot {
+    var batteries: [String: BluetoothBattery] = [:]
+    var names: [String: String] = [:]
+    var connectedMACs: Set<String> = []
+    var connectedNames: Set<String> = []
+    var pairedMACs: Set<String> = []
+    var pairedNames: Set<String> = []
+}
+
+func fetchBluetoothSnapshot() -> BluetoothSnapshot {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
     p.arguments = ["SPBluetoothDataType", "-json"]
     let out = Pipe()
     p.standardOutput = out
     p.standardError = FileHandle.nullDevice
-    do { try p.run() } catch { return [:] }
+    do { try p.run() } catch { return BluetoothSnapshot() }
     let data = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
     guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let sections = root["SPBluetoothDataType"] as? [[String: Any]] else { return [:] }
+          let sections = root["SPBluetoothDataType"] as? [[String: Any]] else { return BluetoothSnapshot() }
 
     func normMAC(_ s: String) -> String { s.lowercased().filter { $0.isHexDigit } }
     func pct(_ v: Any?) -> Int? {
@@ -705,30 +717,74 @@ func fetchBluetoothBatteries() -> [String: BluetoothBattery] {
         if let s = v as? String, let i = Int(s.filter { $0.isNumber }) { return i }
         return nil
     }
-    var result: [String: BluetoothBattery] = [:]
+    var snap = BluetoothSnapshot()
     for sec in sections {
-        guard let connected = sec["device_connected"] as? [[String: Any]] else { continue }
-        for entry in connected {
-            for (name, raw) in entry {
-                guard let props = raw as? [String: Any] else { continue }
-                var b = BluetoothBattery()
-                for (k, v) in props where k.lowercased().contains("battery") {
-                    let lk = k.lowercased()
-                    let val = pct(v)
-                    if lk.contains("left") { b.left = val }
-                    else if lk.contains("right") { b.right = val }
-                    else if lk.contains("case") { b.caseLevel = val }
-                    else if lk.contains("single") || lk.contains("main") || lk == "device_batterylevel" { b.single = val }
+        for key in ["device_connected", "device_not_connected"] {
+            guard let entries = sec[key] as? [[String: Any]] else { continue }
+            for entry in entries {
+                for (rawName, raw) in entry {
+                    guard let props = raw as? [String: Any] else { continue }
+                    let name = rawName.trimmingCharacters(in: .whitespaces)
+                    let addr = normMAC(props["device_address"] as? String ?? "")
+                    if !addr.isEmpty, !name.isEmpty { snap.names[addr] = name }
+                    if !name.isEmpty { snap.names["name:" + name.lowercased()] = name }
+                    let lowerName = name.lowercased()
+                    if !addr.isEmpty { snap.pairedMACs.insert(addr) }
+                    if !name.isEmpty { snap.pairedNames.insert(lowerName) }
+                    if key == "device_connected" {
+                        if !addr.isEmpty { snap.connectedMACs.insert(addr) }
+                        if !name.isEmpty { snap.connectedNames.insert(lowerName) }
+                    }
+                    var b = BluetoothBattery()
+                    for (k, v) in props where k.lowercased().contains("battery") {
+                        let lk = k.lowercased()
+                        let val = pct(v)
+                        if lk.contains("left") { b.left = val }
+                        else if lk.contains("right") { b.right = val }
+                        else if lk.contains("case") { b.caseLevel = val }
+                        else if lk.contains("single") || lk.contains("main") || lk == "device_batterylevel" { b.single = val }
+                    }
+                    guard b.left != nil || b.right != nil || b.single != nil || b.caseLevel != nil else { continue }
+                    if !addr.isEmpty { snap.batteries[addr] = b }
+                    if !name.isEmpty { snap.batteries["name:" + name.lowercased()] = b }
                 }
-                guard b.left != nil || b.right != nil || b.single != nil || b.caseLevel != nil else { continue }
-                let addr = normMAC(props["device_address"] as? String ?? "")
-                if !addr.isEmpty { result[addr] = b }
-                let nk = name.trimmingCharacters(in: .whitespaces).lowercased()
-                if !nk.isEmpty { result["name:" + nk] = b }
             }
         }
     }
-    return result
+    return snap
+}
+
+/// 读取当前已连接的蓝牙设备电量；键：归一化 MAC 与 "name:<名称小写>"
+func fetchBluetoothBatteries() -> [String: BluetoothBattery] {
+    fetchBluetoothSnapshot().batteries
+}
+
+// MARK: - 自定义聚合组（名称 / 成员 / 锁定 / 比例）
+
+struct AggregateGroup: Codable, Identifiable, Equatable {
+    var id: String = UUID().uuidString
+    var name: String
+    var members: [String] = []
+    var locked: Bool = false
+    var ratios: [String: Double] = [:]
+    var ratioEnabled: [String] = []
+}
+
+func loadAggregateGroups() -> [AggregateGroup] {
+    if let data = qinPrefs.data(forKey: "qinAggregateGroups"),
+       let saved = try? JSONDecoder().decode([AggregateGroup].self, from: data), !saved.isEmpty {
+        return saved
+    }
+    // 迁移旧版单一聚合预设：成员、锁定、全局比例设置 -> 第一个聚合组
+    let members = qinPrefs.stringArray(forKey: "qinAggregatePresetUIDs")
+        ?? qinPrefs.stringArray(forKey: "qinRatioDeviceEnabled") ?? []
+    let locked = qinPrefs.bool(forKey: "qinAggregatePresetLocked")
+    let ratios = VolumeModel.loadRatios()
+    let enabled = qinPrefs.stringArray(forKey: "qinRatioDeviceEnabled") ?? []
+    let name = qinIsEN ? "Aggregate" : "聚合"
+    let arr = [AggregateGroup(name: name, members: members, locked: locked, ratios: ratios, ratioEnabled: enabled)]
+    if let data = try? JSONEncoder().encode(arr) { qinPrefs.set(data, forKey: "qinAggregateGroups") }
+    return arr
 }
 
 let qinAggregateUID = "com.xa.alloutput"
@@ -1034,7 +1090,24 @@ final class VolumeModel: ObservableObject {
     @Published var displayFixing = false
     @Published var displayFixMessage: String?
     @Published var bluetoothBatteries: [String: BluetoothBattery] = [:]
+    @Published private(set) var bluetoothConnectedMACs: Set<String> = []
+    @Published private(set) var bluetoothConnectedNames: Set<String> = []
+    @Published private(set) var bluetoothPairedMACs: Set<String> = []
+    @Published private(set) var bluetoothPairedNames: Set<String> = []
+    @Published var knownDeviceNames: [String: String] = (qinPrefs.dictionary(forKey: "qinKnownDeviceNames") as? [String: String]) ?? [:]
+    /// 自定义聚合组：名称、成员、锁定、组内比例
+    @Published var editingAggregateGroupID: String?
+    @Published var aggregateGroups: [AggregateGroup] = loadAggregateGroups() {
+        didSet {
+            if let data = try? JSONEncoder().encode(aggregateGroups) {
+                qinPrefs.set(data, forKey: "qinAggregateGroups")
+            }
+        }
+    }
+    private var lastDeviceTopology = ""
+    private var suppressVolumePopupUntil: CFTimeInterval = 0
     private var batteryFetchedAt: CFTimeInterval = 0
+    private var batteryFetching = false
     private var batteryTimer: DispatchSourceTimer?
     @Published var defaultOutputID: AudioDeviceID = 0
     @Published var ratioLocked: Bool = UserDefaults.standard.bool(forKey: "ratioLocked")
@@ -1084,7 +1157,7 @@ final class VolumeModel: ObservableObject {
 
     private var lastNonZero: Double = 0.5
     private var deviceListeners: [(AudioDeviceID, AudioObjectPropertyScope, AudioObjectPropertyListenerBlock)] = []
-    private var defaultListener: AudioObjectPropertyListenerBlock?
+    private var hardwareListeners: [AudioObjectPropertyListenerBlock] = []
     private let storageKey = "selectedOutputUIDs"
 
     init() {
@@ -1104,6 +1177,20 @@ final class VolumeModel: ObservableObject {
                 }
             }
             usageRules = apps
+        }
+        // 旧版 "aggregate" 统一迁移到第一个具名聚合组
+        if let first = aggregateGroups.first {
+            let val = "agg:\(first.id)"
+            if preferredOutputUID == "aggregate" { preferredOutputUID = val }
+            if fallbackOutputUID == "aggregate" { fallbackOutputUID = val }
+            if systemDeviceUID == "aggregate" { systemDeviceUID = val }
+            if mediaDeviceUID == "aggregate" { mediaDeviceUID = val }
+            var migrated = false
+            for i in usageRules.indices where usageRules[i].deviceUID == "aggregate" {
+                usageRules[i].deviceUID = val
+                migrated = true
+            }
+            if migrated { saveUsageRules() }
         }
         refresh()
         listenDefaultDevice()
@@ -1245,10 +1332,16 @@ final class VolumeModel: ObservableObject {
             DispatchQueue.main.async {
                 self.refreshScheduled = false
                 clearVolumeElementCache()
+                let priorInputID = self.defaultInputID
                 self.defaultOutputID = def
                 self.defaultInputID = defIn
                 self.systemOutputID = defSys
                 self.items = devs
+                var liveNames: [String: String] = [:]
+                for d in devs where !d.isAggregate && !d.name.isEmpty && !self.isPlaceholderDeviceName(d.name) {
+                    liveNames[d.uid] = d.name
+                }
+                self.mergeKnownDeviceNames(liveNames)
                 let existing = Set(devs.map(\.uid))
                 let presentSelected = self.selected.intersection(existing)
                 if !self.didInitialScan {
@@ -1272,7 +1365,38 @@ final class VolumeModel: ObservableObject {
                 }
                 self.installListeners()
                 self.reconcileDefaultWithSelection()
+                let oldUIDs = self.lastDeviceUIDs
+                let addedNow = Set(devs.map(\.uid)).subtracting(oldUIDs)
+                if !addedNow.isEmpty {
+                    self.recentAddedUIDs = addedNow
+                    self.recentAddedUntil = CACurrentMediaTime() + 5.0
+                }
                 self.autoSwitchIfNeeded(devs)
+                // 输入优先级：首选/备选在位时保持默认输入；新接入设备（如 AirPods）被系统自动抢成默认输入时恢复原输入
+                if self.inputPriorityEnabled, CACurrentMediaTime() >= self.inputEnforceHoldUntil {
+                    let prefItem = devs.first { $0.uid == self.preferredInputUID && $0.hasInput }
+                    let fbItem = devs.first { $0.uid == self.fallbackInputUID && $0.hasInput }
+                    let recentAdded = CACurrentMediaTime() < self.recentAddedUntil ? self.recentAddedUIDs : []
+                    if let p = prefItem {
+                        if self.defaultInputID != p.id { self.setDefaultInput(p) }
+                    } else if let f = fbItem {
+                        if self.defaultInputID != f.id { self.setDefaultInput(f) }
+                    } else if let defItem = devs.first(where: { $0.id == self.defaultInputID }),
+                              recentAdded.contains(defItem.uid),
+                              let prior = devs.first(where: { $0.id == priorInputID && $0.hasInput }),
+                              prior.id != self.defaultInputID {
+                        self.setDefaultInput(prior)
+                    }
+                }
+                // 设备接入/断开或默认输出切换（如 AirPods 连上）时，不弹音量胶囊：
+                // 系统已有官方连接动画；这里只抑制由路由变化引起的音量回读弹窗
+                let topology = devs.filter { !$0.isAggregate }.map(\.uid).sorted().joined(separator: "|")
+                    + "|sel:" + self.selected.sorted().joined(separator: ",")
+                    + "|def:\(def)/\(defIn)/\(defSys)"
+                if !self.lastDeviceTopology.isEmpty, topology != self.lastDeviceTopology {
+                    self.suppressVolumePopupUntil = CACurrentMediaTime() + 2.5
+                }
+                self.lastDeviceTopology = topology
                 self.syncMaster()
                 self.refreshBluetoothBatteries()
                 self.version += 1
@@ -1290,12 +1414,21 @@ final class VolumeModel: ObservableObject {
     }
 
     private func listenDefaultDevice() {
-        var a = propAddress(kAudioHardwarePropertyDefaultOutputDevice)
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            DispatchQueue.main.async { self?.refresh() }
+        // 默认输出/输入变化，以及蓝牙耳机等设备接入/断开（设备列表变化）都立刻刷新
+        let selectors: [AudioObjectPropertySelector] = [
+            kAudioHardwarePropertyDefaultOutputDevice,
+            kAudioHardwarePropertyDefaultInputDevice,
+            kAudioHardwarePropertyDefaultSystemOutputDevice,
+            kAudioHardwarePropertyDevices
+        ]
+        for sel in selectors {
+            var a = propAddress(sel)
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                DispatchQueue.main.async { self?.refresh() }
+            }
+            hardwareListeners.append(block)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, DispatchQueue.main, block)
         }
-        defaultListener = block
-        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, DispatchQueue.main, block)
     }
 
     private func installListeners() {
@@ -1337,18 +1470,36 @@ final class VolumeModel: ObservableObject {
     }
 
     /// 面板里列出的设备：排除聚合行与被忽略的设备（默认忽略没有音量控制的设备）
+    /// 蓝牙层已断开但 CoreAudio 设备还没消失时，UI 先当作已断开（避免面板还显示着已断开的 AirPods）
+    func isBluetoothDisconnected(_ item: AudioItem) -> Bool {
+        guard !item.isAggregate else { return false }
+        let base = item.uid
+            .replacingOccurrences(of: ":output", with: "")
+            .replacingOccurrences(of: ":input", with: "")
+        let mac = base.lowercased().filter { $0.isHexDigit }
+        let nk = item.name.trimmingCharacters(in: .whitespaces).lowercased()
+        let paired = bluetoothPairedMACs.contains(mac) || bluetoothPairedNames.contains(nk)
+        guard paired else { return false }
+        return !(bluetoothConnectedMACs.contains(mac) || bluetoothConnectedNames.contains(nk))
+    }
+
     var listedItems: [AudioItem] {
-        items.filter { !$0.isAggregate && $0.hasOutput && !isHiddenDevice($0) }
+        items.filter { !$0.isAggregate && $0.hasOutput && !isHiddenDevice($0) && !isBluetoothDisconnected($0) }
     }
 
     /// 所有输入设备（有增益的可以拖，没有的只显示静态槽）
     var listedInputs: [AudioItem] {
-        items.filter { !$0.isAggregate && $0.hasInput && !isHiddenDevice($0) }
+        items.filter { !$0.isAggregate && $0.hasInput && !isHiddenDevice($0) && !isBluetoothDisconnected($0) }
     }
 
     /// 输入设备单选：设成系统默认输入
-    func setDefaultInput(_ item: AudioItem) {
+    private var inputEnforceHoldUntil: CFTimeInterval = 0
+    private var recentAddedUIDs: Set<String> = []
+    private var recentAddedUntil: CFTimeInterval = 0
+
+    func setDefaultInput(_ item: AudioItem, manual: Bool = false) {
         guard item.hasInput else { return }
+        if manual { inputEnforceHoldUntil = CACurrentMediaTime() + 8 }
         var a = propAddress(kAudioHardwarePropertyDefaultInputDevice)
         var v = item.id
         AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil,
@@ -1380,14 +1531,142 @@ final class VolumeModel: ObservableObject {
         items.filter { $0.hasOutput && !$0.isAggregate && selected.contains($0.uid) && !isHiddenDevice($0) }
     }
 
+    // MARK: 自定义聚合组
+
+    func aggregateGroup(for value: String) -> AggregateGroup? {
+        if value == "aggregate" { return aggregateGroups.first }
+        guard value.hasPrefix("agg:") else { return nil }
+        let id = String(value.dropFirst(4))
+        return aggregateGroups.first { $0.id == id }
+    }
+
+    func onlineMembers(of group: AggregateGroup) -> [AudioItem] {
+        items.filter { $0.hasOutput && !$0.isAggregate && !isHiddenDevice($0) && group.members.contains($0.uid) }
+    }
+
+    func newAggregateGroup() {
+        let base = qinIsEN ? "Aggregate" : "聚合"
+        var n = aggregateGroups.count + 1
+        var name = aggregateGroups.isEmpty ? base : "\(base) \(n)"
+        while aggregateGroups.contains(where: { $0.name == name }) {
+            n += 1
+            name = "\(base) \(n)"
+        }
+        aggregateGroups.append(AggregateGroup(name: name))
+        version += 1
+    }
+
+    func renameAggregateGroup(id: String, name: String) {
+        guard let i = aggregateGroups.firstIndex(where: { $0.id == id }) else { return }
+        aggregateGroups[i].name = name
+        version += 1
+    }
+
+    func deleteAggregateGroup(id: String) {
+        guard aggregateGroups.count > 1,
+              let i = aggregateGroups.firstIndex(where: { $0.id == id }) else { return }
+        let val = "agg:\(id)"
+        if preferredOutputUID == val { preferredOutputUID = "" }
+        if fallbackOutputUID == val { fallbackOutputUID = "" }
+        if systemDeviceUID == val { systemDeviceUID = "" }
+        if mediaDeviceUID == val { mediaDeviceUID = "" }
+        var changedRules = false
+        for j in usageRules.indices where usageRules[j].deviceUID == val {
+            usageRules[j].deviceUID = ""
+            changedRules = true
+        }
+        if changedRules { saveUsageRules() }
+        aggregateGroups.remove(at: i)
+        version += 1
+    }
+
+    func toggleAggregateGroupLock(id: String) {
+        guard let i = aggregateGroups.firstIndex(where: { $0.id == id }) else { return }
+        aggregateGroups[i].locked.toggle()
+        version += 1
+    }
+
+    func setAggregateGroupMember(id: String, item: AudioItem, on: Bool) {
+        guard let i = aggregateGroups.firstIndex(where: { $0.id == id }) else { return }
+        if on {
+            if !aggregateGroups[i].members.contains(item.uid) { aggregateGroups[i].members.append(item.uid) }
+        } else {
+            aggregateGroups[i].members.removeAll { $0 == item.uid }
+            aggregateGroups[i].ratios.removeValue(forKey: item.uid)
+            aggregateGroups[i].ratioEnabled.removeAll { $0 == item.uid }
+        }
+        version += 1
+    }
+
+    func groupRatio(id: String, item: AudioItem) -> Double {
+        guard let g = aggregateGroups.first(where: { $0.id == id }) else { return 1 }
+        return g.ratios[item.uid] ?? 1
+    }
+
+    func groupRatioOn(id: String, item: AudioItem) -> Bool {
+        guard let g = aggregateGroups.first(where: { $0.id == id }) else { return false }
+        return g.ratioEnabled.contains(item.uid)
+    }
+
+    private func isGroupActive(_ group: AggregateGroup) -> Bool {
+        let online = Set(onlineMembers(of: group).map(\.uid))
+        return online.count >= 2 && Set(selectedOutputItems.map(\.uid)) == online
+    }
+
+    private func syncGroupToGlobalRatio(_ group: AggregateGroup) {
+        guard isGroupActive(group) else { return }
+        outputRatios = group.ratios
+        ratioDeviceEnabled = Set(group.ratioEnabled)
+        setMaster(master)
+    }
+
+    func setGroupRatio(id: String, item: AudioItem, _ r: Double) {
+        guard let i = aggregateGroups.firstIndex(where: { $0.id == id }) else { return }
+        aggregateGroups[i].ratios[item.uid] = r
+        if isGroupActive(aggregateGroups[i]) {
+            outputRatios[item.uid] = r
+            setMaster(master)
+        }
+        version += 1
+    }
+
+    func setGroupRatioOn(id: String, item: AudioItem, _ on: Bool) {
+        guard let i = aggregateGroups.firstIndex(where: { $0.id == id }) else { return }
+        if on {
+            if !aggregateGroups[i].ratioEnabled.contains(item.uid) { aggregateGroups[i].ratioEnabled.append(item.uid) }
+        } else {
+            aggregateGroups[i].ratioEnabled.removeAll { $0 == item.uid }
+        }
+        syncGroupToGlobalRatio(aggregateGroups[i])
+        version += 1
+    }
+
+    /// 勾选该聚合组的在线成员并立即走聚合；至少 2 台才生效
+    @discardableResult
+    func activateAggregateGroup(_ value: String) -> Bool {
+        guard let g = aggregateGroup(for: value) else { return false }
+        let members = onlineMembers(of: g)
+        guard members.count >= 2 else { return false }
+        outputRatios = g.ratios
+        ratioDeviceEnabled = Set(g.ratioEnabled)
+        selected = Set(members.map(\.uid))
+        saveSelection()
+        version += 1
+        if !g.ratioEnabled.isEmpty { setMaster(master) }
+        applyRouting()
+        return true
+    }
+
     func setPreferredOutput(_ uid: String) {
         preferredOutputUID = uid
-        lastPrefOutPresent = !uid.isEmpty && (uid == "aggregate" ? selectedOutputItems.count >= 2 : items.contains { $0.uid == uid && $0.hasOutput })
-        if uid == "aggregate" {
+        if aggregateGroup(for: uid) != nil {
+            let applied = activateAggregateGroup(uid)
+            lastPrefOutPresent = selectedOutputItems.count >= 2
             version += 1
-            if selected.count >= 2 { applyRouting() }
+            if !applied, selected.count >= 2 { applyRouting() }
             return
         }
+        lastPrefOutPresent = !uid.isEmpty && items.contains { $0.uid == uid && $0.hasOutput }
         guard let d = items.first(where: { $0.uid == uid && $0.hasOutput && !$0.isAggregate }) else { return }
         selected = [d.uid]
         volumeTargetUID = nil
@@ -1396,7 +1675,10 @@ final class VolumeModel: ObservableObject {
         applyRouting()
     }
 
-    func setFallbackOutput(_ uid: String) { fallbackOutputUID = uid }
+    func setFallbackOutput(_ uid: String) {
+        fallbackOutputUID = uid
+        if aggregateGroup(for: uid) != nil, activateAggregateGroup(uid) { version += 1 }
+    }
 
     func reapplyPriorities() {
         lastDeviceUIDs = []
@@ -1431,37 +1713,49 @@ final class VolumeModel: ObservableObject {
             }
         }
 
-        let prefOutNow = !preferredOutputUID.isEmpty &&
-            (preferredOutputUID == "aggregate"
-                ? selectedOutputItems.count >= 2
-                : devices.contains { $0.uid == preferredOutputUID && $0.hasOutput })
+        let prefGroup = aggregateGroup(for: preferredOutputUID)
+        let prefOutNow: Bool
+        if let g = prefGroup {
+            prefOutNow = onlineMembers(of: g).count >= 2
+        } else {
+            prefOutNow = !preferredOutputUID.isEmpty &&
+                devices.contains { $0.uid == preferredOutputUID && $0.hasOutput }
+        }
         let prefOutAppeared = prefOutNow && !lastPrefOutPresent
         let prefOutLost = !prefOutNow && lastPrefOutPresent
         lastPrefOutPresent = prefOutNow
+        // 断开首选时只有当前确实在用首选（或它的聚合组）才走备选，避免抢手动选择
+        let usingPreferred: Bool = {
+            if let g = prefGroup { return Set(selected) == Set(g.members) }
+            return selected.count == 1 && selected.contains(preferredOutputUID)
+        }()
 
         if suppressInitialAutoApply {
             suppressInitialAutoApply = false
             return
         }
 
-        // 多输出聚合时不去抢系统默认
-        guard outputPriorityEnabled,
-              let cur = devices.first(where: { $0.id == defaultOutputID }),
-              !cur.isAggregate, selected.count <= 1 else { return }
+        guard outputPriorityEnabled else { return }
         if prefOutAppeared {
-            if preferredOutputUID == "aggregate" {
-                if selectedOutputItems.count >= 2 { applyRouting() }
-            } else if let p = devices.first(where: { $0.uid == preferredOutputUID && $0.hasOutput && !$0.isAggregate }),
-                      !selected.contains(p.uid) {
-                selected = [p.uid]; saveSelection(); applyRouting()
+            // 首选刚接入：即使当前在聚合输出也切到首选设备
+            if let g = prefGroup {
+                _ = activateAggregateGroup("agg:\(g.id)")
+            } else if let p = devices.first(where: { $0.uid == preferredOutputUID && $0.hasOutput && !$0.isAggregate }) {
+                selected = [p.uid]
+                volumeTargetUID = nil
+                saveSelection()
+                applyRouting()
             }
-        } else if prefOutLost {
-            if fallbackOutputUID == "aggregate" {
-                if selectedOutputItems.count >= 2 { applyRouting() }
+        } else if prefOutLost, usingPreferred {
+            if let g = aggregateGroup(for: fallbackOutputUID) {
+                let online = onlineMembers(of: g).count
+                if online >= 2 { _ = activateAggregateGroup("agg:\(g.id)") }
             } else if !fallbackOutputUID.isEmpty, fallbackOutputUID != "auto",
-                      let f = devices.first(where: { $0.uid == fallbackOutputUID && $0.hasOutput && !$0.isAggregate }),
-                      !selected.contains(f.uid) {
-                selected = [f.uid]; saveSelection(); applyRouting()
+                      let f = devices.first(where: { $0.uid == fallbackOutputUID && $0.hasOutput && !$0.isAggregate }) {
+                selected = [f.uid]
+                volumeTargetUID = nil
+                saveSelection()
+                applyRouting()
             }
         }
     }
@@ -1608,7 +1902,8 @@ final class VolumeModel: ObservableObject {
 
     private func applySystemDevice() {
         guard !systemDeviceUID.isEmpty else { return }
-        if systemDeviceUID == "aggregate" {
+        if aggregateGroup(for: systemDeviceUID) != nil {
+            if selectedOutputItems.count < 2 { _ = activateAggregateGroup(systemDeviceUID) }
             if let id = ensureAggregateDevice() {
                 setDefaultSystemOutput(id)
                 systemOutputID = id
@@ -1628,8 +1923,8 @@ final class VolumeModel: ObservableObject {
 
     private func applyMediaDevice() {
         guard !mediaDeviceUID.isEmpty else { return }
-        if mediaDeviceUID == "aggregate" {
-            if selectedOutputItems.count >= 2 { applyRouting() }
+        if aggregateGroup(for: mediaDeviceUID) != nil {
+            if selectedOutputItems.count >= 2 { applyRouting() } else { _ = activateAggregateGroup(mediaDeviceUID) }
         } else if let d = items.first(where: { $0.uid == mediaDeviceUID && $0.hasOutput && !$0.isAggregate }) {
             selected = [d.uid]
             volumeTargetUID = nil
@@ -1643,7 +1938,8 @@ final class VolumeModel: ObservableObject {
     /// 系统 / 媒体 类用途：立刻把声音指到对应设备
     func applyUsageRule(_ rule: UsageRule) {
         guard rule.enabled else { return }
-        if rule.deviceUID == "aggregate" {
+        if aggregateGroup(for: rule.deviceUID) != nil {
+            if selectedOutputItems.count < 2 { _ = activateAggregateGroup(rule.deviceUID) }
             guard selectedOutputItems.count >= 2 else { return }
             switch rule.kind ?? "app" {
             case "system":
@@ -1702,12 +1998,13 @@ final class VolumeModel: ObservableObject {
     func handleFrontmost(bundleID: String?) {
         guard let bid = bundleID, !bid.isEmpty, bid != Bundle.main.bundleIdentifier else { return }
         if let rule = usageRules.first(where: { $0.enabled && ($0.kind ?? "app") == "app" && !$0.appBundleID.isEmpty && $0.appBundleID == bid }),
-           rule.deviceUID == "aggregate" || items.contains(where: { $0.uid == rule.deviceUID && $0.hasOutput && !$0.isAggregate }) {
+           aggregateGroup(for: rule.deviceUID) != nil || items.contains(where: { $0.uid == rule.deviceUID && $0.hasOutput && !$0.isAggregate }) {
             if activeUsageRuleID == nil {
                 usageRestoreUID = items.first(where: { $0.id == defaultOutputID })?.uid
             }
             activeUsageRuleID = rule.id
-            if rule.deviceUID == "aggregate" {
+            if aggregateGroup(for: rule.deviceUID) != nil {
+                if selectedOutputItems.count < 2 { _ = activateAggregateGroup(rule.deviceUID) }
                 if selectedOutputItems.count >= 2 { applyRouting() }
             } else if let dev = items.first(where: { $0.uid == rule.deviceUID && $0.hasOutput && !$0.isAggregate }),
                       defaultOutputID != dev.id {
@@ -1845,7 +2142,9 @@ final class VolumeModel: ObservableObject {
                 }
                 self.master = primary
                 if primary > 0.001 { self.lastNonZero = primary }
-                if self.didInitialSync && changed { self.onVolumeChange?(primary) }
+                if self.didInitialSync && changed, CACurrentMediaTime() >= self.suppressVolumePopupUntil {
+                    self.onVolumeChange?(primary)
+                }
                 self.didInitialSync = true
             }
         }
@@ -1964,16 +2263,59 @@ final class VolumeModel: ObservableObject {
     }
 
     func refreshBluetoothBatteries(force: Bool = false) {
+        guard !batteryFetching else { return }
         let now = CACurrentMediaTime()
         if !force, now - batteryFetchedAt < 5 { return }
         batteryFetchedAt = now
+        batteryFetching = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let b = fetchBluetoothBatteries()
+            let snap = fetchBluetoothSnapshot()
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.bluetoothBatteries != b { self.bluetoothBatteries = b }
+                self.batteryFetching = false
+                if self.bluetoothBatteries != snap.batteries { self.bluetoothBatteries = snap.batteries }
+                if self.bluetoothConnectedMACs != snap.connectedMACs { self.bluetoothConnectedMACs = snap.connectedMACs }
+                if self.bluetoothConnectedNames != snap.connectedNames { self.bluetoothConnectedNames = snap.connectedNames }
+                if self.bluetoothPairedMACs != snap.pairedMACs { self.bluetoothPairedMACs = snap.pairedMACs }
+                if self.bluetoothPairedNames != snap.pairedNames { self.bluetoothPairedNames = snap.pairedNames }
+                self.mergeKnownDeviceNames(snap.names)
             }
         }
+    }
+
+    private func isPlaceholderDeviceName(_ name: String) -> Bool {
+        name == "未命名设备" || name == "Unnamed device"
+    }
+
+    private func mergeKnownDeviceNames(_ pairs: [String: String]) {
+        var next = knownDeviceNames
+        var changed = false
+        // 清理之前被「未命名设备」占位符写坏的缓存
+        for (k, v) in next where isPlaceholderDeviceName(v) {
+            next.removeValue(forKey: k)
+            changed = true
+        }
+        for (k, v) in pairs where !k.isEmpty && !v.isEmpty && !isPlaceholderDeviceName(v) && next[k] != v {
+            next[k] = v
+            changed = true
+        }
+        guard changed else { return }
+        knownDeviceNames = next
+        qinPrefs.set(next, forKey: "qinKnownDeviceNames")
+    }
+
+    /// 已选但当前不在线的设备，用缓存名（CoreAudio UID 或蓝牙 MAC）显示
+    func deviceDisplayName(for uid: String) -> String {
+        if let g = aggregateGroup(for: uid) { return g.name }
+        if let item = items.first(where: { $0.uid == uid }) { return item.name }
+        if let n = knownDeviceNames[uid], !isPlaceholderDeviceName(n) { return n }
+        let base = uid
+            .replacingOccurrences(of: ":output", with: "")
+            .replacingOccurrences(of: ":input", with: "")
+        let mac = base.lowercased().filter { $0.isHexDigit }
+        if let n = knownDeviceNames[mac], !isPlaceholderDeviceName(n) { return n }
+        if let n = knownDeviceNames["name:" + T("未命名设备").lowercased()], !isPlaceholderDeviceName(n) { return n }
+        return T("已断开设备")
     }
 
     /// 按蓝牙地址（CoreAudio UID 里的 MAC）匹配，退回到设备名
@@ -2446,15 +2788,12 @@ struct InputCardRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let b = model.bluetoothBattery(for: item) {
-                    HStack(spacing: 3) {
-                        Image(systemName: batterySymbol(for: b.iconPercent))
-                        Text(batteryText(b, compact: true))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(fg.opacity(0.62))
-                    .help(batteryText(b))
+                    Text(batteryText(b))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(fg.opacity(0.62))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .help(batteryText(b))
                 }
             }
             Spacer(minLength: 0)
@@ -2476,7 +2815,7 @@ struct InputCardRow: View {
         .padding(.trailing, 15)
         .frame(height: 32)
         .contentShape(Rectangle())
-        .onTapGesture { model.setDefaultInput(item) }
+        .onTapGesture { model.setDefaultInput(item, manual: true) }
     }
 }
 
@@ -2513,16 +2852,13 @@ struct DeviceCardRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let b = model.bluetoothBattery(for: item) {
-                        HStack(spacing: 3) {
-                            Image(systemName: batterySymbol(for: b.iconPercent))
-                            Text(batteryText(b, compact: true))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(fg.opacity(0.62))
-                        .shadow(color: fgShadow, radius: 2, y: 0.5)
-                        .help(batteryText(b))
+                        Text(batteryText(b))
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(fg.opacity(0.62))
+                            .shadow(color: fgShadow, radius: 2, y: 0.5)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .help(batteryText(b))
                     }
                 }
 
@@ -2963,6 +3299,20 @@ final class HUDController: NSObject, NSWindowDelegate {
         p.appearance = appearance
         p.contentView?.appearance = appearance
     }
+
+    /// 蓝牙设备接入/断开后面板行数变化，打开期间同步调整窗口高度
+    func refitPanelIfNeeded() {
+        guard let p = panel, p.isVisible else { return }
+        let size = desiredSize()
+        if abs(p.frame.width - size.width) > 0.5 || abs(p.frame.height - size.height) > 0.5 {
+            var f = p.frame
+            let top = f.maxY
+            f.size = size
+            f.origin.y = top - size.height
+            p.setFrame(f, display: true, animate: false)
+            if model.expanded { applyShape() }
+        }
+    }
     let model = VolumeModel()
     private var panel: HUDPanel?
     var isPanelShowing: Bool { panel?.isVisible == true }
@@ -2971,6 +3321,8 @@ final class HUDController: NSObject, NSWindowDelegate {
     private var hoverTimer: Timer?
     private var capsuleHideWork: DispatchWorkItem?
     private var fadeOutWork: DispatchWorkItem?
+    private var batteryVisibleTimer: DispatchSourceTimer?
+    private var deviceVisibleTimer: DispatchSourceTimer?
     private var autoHideArmed = false
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -3061,9 +3413,39 @@ final class HUDController: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    /// 面板/胶囊打开期间加快监听：设备列表 0.6s 一刷（蓝牙断开/接入尽快反映），电量 2s 一刷
+    private func startBatteryVisibleRefresh() {
+        batteryVisibleTimer?.cancel()
+        let bt = DispatchSource.makeTimerSource(queue: .main)
+        bt.schedule(deadline: .now() + 0.4, repeating: 0.6)
+        bt.setEventHandler { [weak self] in
+            self?.model.refreshBluetoothBatteries(force: true)
+        }
+        bt.resume()
+        batteryVisibleTimer = bt
+
+        deviceVisibleTimer?.cancel()
+        let dt = DispatchSource.makeTimerSource(queue: .main)
+        dt.schedule(deadline: .now() + 0.15, repeating: 0.3)
+        dt.setEventHandler { [weak self] in
+            self?.model.refresh()
+        }
+        dt.resume()
+        deviceVisibleTimer = dt
+    }
+
+    private func stopBatteryVisibleRefresh() {
+        batteryVisibleTimer?.cancel()
+        batteryVisibleTimer = nil
+        deviceVisibleTimer?.cancel()
+        deviceVisibleTimer = nil
+    }
+
     func show(relativeTo button: NSStatusBarButton?, captureBackdrop: Bool = true, takeFocus: Bool = true,
               preferredScreen: NSScreen? = nil) {
         model.refresh()
+        model.refreshBluetoothBatteries(force: true)
+        startBatteryVisibleRefresh()
         let size = desiredSize()
         let p = panel ?? makePanel()
         panel = p
@@ -3197,6 +3579,7 @@ final class HUDController: NSObject, NSWindowDelegate {
     }
 
     func hide(immediate: Bool = false) {
+        stopBatteryVisibleRefresh()
         if immediate {
             fadeOutWork?.cancel()
             fadeOutWork = nil
@@ -3421,6 +3804,76 @@ final class SettingsWindowDelegate: NSObject, NSWindowDelegate {
     }
 }
 
+/// 行内重命名输入框：出现时自动聚焦并把光标放到末尾，不默认全选
+struct InlineRenameField: NSViewRepresentable {
+    let text: String
+    let font: NSFont
+    let onCommit: (String) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onCommit: onCommit, onCancel: onCancel) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let tf = NSTextField(string: text)
+        tf.isBordered = false
+        tf.drawsBackground = false
+        tf.focusRingType = .none
+        tf.font = font
+        tf.textColor = .labelColor
+        tf.lineBreakMode = .byTruncatingTail
+        tf.usesSingleLineMode = true
+        tf.cell?.isScrollable = true
+        tf.delegate = context.coordinator
+        DispatchQueue.main.async { [weak tf] in
+            guard let tf, let w = tf.window else { return }
+            w.makeFirstResponder(tf)
+            if let e = tf.currentEditor() {
+                e.selectedRange = NSRange(location: (tf.stringValue as NSString).length, length: 0)
+            }
+        }
+        return tf
+    }
+
+    func updateNSView(_ tf: NSTextField, context: Context) {
+        context.coordinator.onCommit = onCommit
+        context.coordinator.onCancel = onCancel
+        if tf.currentEditor() == nil, tf.stringValue != text { tf.stringValue = text }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var onCommit: (String) -> Void
+        var onCancel: () -> Void
+        private var finished = false
+        init(onCommit: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+            self.onCommit = onCommit
+            self.onCancel = onCancel
+        }
+        private func finish(_ tf: NSTextField, commit: Bool) {
+            guard !finished else { return }
+            finished = true
+            let window = tf.window
+            if commit { onCommit(tf.stringValue) } else { onCancel() }
+            if let w = window, w.firstResponder === tf.currentEditor() { w.makeFirstResponder(nil) }
+        }
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let tf = obj.object as? NSTextField else { return }
+            finish(tf, commit: true)
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard let tf = control as? NSTextField else { return false }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                finish(tf, commit: true)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                finish(tf, commit: false)
+                return true
+            }
+            return false
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: VolumeModel
     var onOpenSound: () -> Void
@@ -3446,10 +3899,8 @@ struct SettingsView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 combinedCard
+                aggregateGroupsCard
                 usageCard
-                if model.selectedOutputItems.filter({ $0.outVolume }).count >= 2 {
-                    ratioCard
-                }
                 if model.selectedOutputItems.count >= 2 {
                     delayCard
                 }
@@ -3531,6 +3982,200 @@ struct SettingsView: View {
         }
     }
 
+    private var aggregateGroupsCard: some View {
+        let devices = model.items.filter { $0.hasOutput && !$0.isAggregate && !model.isHiddenDevice($0) }
+        return card(T("聚合"), icon: "square.stack.3d.up") {
+            Text(T("自定义聚合对象与比例：点「聚合」时自动勾选这组设备"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            if devices.isEmpty {
+                Text(T("未找到输出设备"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(Array(model.aggregateGroups.enumerated()), id: \.element.id) { index, group in
+                if index > 0 { Divider().opacity(0.35) }
+                aggregateGroupBlock(groupID: group.id, devices: devices)
+            }
+            Divider().opacity(0.35)
+            HStack {
+                Spacer()
+                Button { model.newAggregateGroup() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                        Text(T("新建聚合"))
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background { Capsule().fill(Color.white.opacity(0.10)) }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func aggregateGroupBlock(groupID: String, devices: [AudioItem]) -> some View {
+        if let group = model.aggregateGroups.first(where: { $0.id == groupID }) {
+            let memberCount = devices.filter { group.members.contains($0.uid) }.count
+            let ratioDevices = devices.filter { group.members.contains($0.uid) && $0.outVolume }
+            VStack(alignment: .leading, spacing: 10) {
+                // 组标题：名称 + 锁定 + 删除
+                HStack(spacing: 8) {
+                    if model.editingAggregateGroupID == groupID {
+                        InlineRenameField(
+                            text: group.name,
+                            font: .systemFont(ofSize: 12.5, weight: .semibold),
+                            onCommit: { newName in
+                                let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmed.isEmpty { model.renameAggregateGroup(id: groupID, name: trimmed) }
+                                model.editingAggregateGroupID = nil
+                            },
+                            onCancel: { model.editingAggregateGroupID = nil })
+                            .frame(maxWidth: 200, minHeight: 22, maxHeight: 22, alignment: .leading)
+                    } else {
+                        Text(group.name)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.editingAggregateGroupID = groupID }
+                            .help(T("点击重命名聚合"))
+                        Button { model.editingAggregateGroupID = groupID } label: {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(T("点击重命名聚合"))
+                    }
+                    Spacer(minLength: 6)
+                    if model.aggregateGroups.count > 1 {
+                        Button { model.deleteAggregateGroup(id: groupID) } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.plain)
+                        .help(T("删除聚合"))
+                    }
+                }
+
+                // 子板块 1：聚合对象
+                Text(T("聚合对象"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+                ForEach(devices) { item in
+                    let isMember = group.members.contains(item.uid)
+                    HStack(spacing: 9) {
+                        Image(systemName: audioSymbol(for: item))
+                            .font(.system(size: 11))
+                            .frame(width: 16)
+                            .foregroundStyle(isMember ? Color.blue : Color.secondary)
+                        Text(item.name)
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: Binding(
+                            get: { model.aggregateGroups.first(where: { $0.id == groupID })?.members.contains(item.uid) ?? false },
+                            set: { model.setAggregateGroupMember(id: groupID, item: item, on: $0) }))
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .labelsHidden()
+                    }
+                    .frame(height: 26)
+                }
+                if devices.isEmpty {
+                    Text(T("未找到输出设备"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else if memberCount < 2 {
+                    Text(T("至少勾选 2 台设备，聚合才会生效"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                Divider().opacity(0.25)
+
+                // 子板块 2：聚合比例
+                Text(T("聚合比例"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(T("比例是聚合音量的份额：勾选才生效，至少两台；不勾选跟随主音量"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                if ratioDevices.isEmpty {
+                    Text(T("先在聚合对象里勾选支持音量的设备"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(ratioDevices) { item in
+                    let ratioOn = group.ratioEnabled.contains(item.uid)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 9) {
+                            Image(systemName: audioSymbol(for: item))
+                                .font(.system(size: 11))
+                                .frame(width: 16)
+                                .foregroundStyle(ratioOn ? Color.blue : Color.secondary)
+                            Text(item.name)
+                                .font(.system(size: 12))
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Toggle("", isOn: Binding(
+                                get: { model.aggregateGroups.first(where: { $0.id == groupID })?.ratioEnabled.contains(item.uid) ?? false },
+                                set: { model.setGroupRatioOn(id: groupID, item: item, $0) }))
+                                .toggleStyle(.checkbox)
+                                .controlSize(.small)
+                                .labelsHidden()
+                                .help(T("按比例分配主音量"))
+                        }
+                        HStack(spacing: 8) {
+                            Text(T("比例"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                            Menu {
+                                ForEach([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], id: \.self) { r in
+                                    Button("\(Int(r * 100))%") { model.setGroupRatio(id: groupID, item: item, r) }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("\(Int(model.groupRatio(id: groupID, item: item) * 100))%")
+                                        .font(.system(size: 11))
+                                        .monospacedDigit()
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 8, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 9)
+                                .frame(height: 22)
+                                .background { Capsule().fill(Color.white.opacity(0.08)) }
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .disabled(!ratioOn)
+                            .opacity(ratioOn ? 1 : 0.35)
+                            if ratioOn {
+                                Text("→ \(Int((model.master * model.groupRatio(id: groupID, item: item) * 100).rounded()))%")
+                                    .font(.system(size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.leading, 25)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
     private var combinedCard: some View {
         card("", icon: "") {
             HStack(alignment: .top, spacing: 16) {
@@ -3547,17 +4192,25 @@ struct SettingsView: View {
         let current = input ? model.currentInputName : model.currentOutputName
         var prefOptions: [(String, String)] = [("", T("不指定"))]
         if !input {
-            let sel = model.selectedOutputItems
-            if sel.count >= 2 || pref == "aggregate" {
-                prefOptions.append(("aggregate", qinAggLabel(sel.count)))
+            for g in model.aggregateGroups {
+                prefOptions.append(("agg:\(g.id)", g.name))
             }
         }
         prefOptions += devices.map { ($0.uid, $0.name) }
+        if !pref.isEmpty, model.aggregateGroup(for: pref) == nil, !prefOptions.contains(where: { $0.0 == pref }) {
+            prefOptions.append((pref, model.deviceDisplayName(for: pref) + T("（未连接）")))
+        }
         var fallbackOptions: [(String, String)] = [("", T("不指定")), ("auto", T("自动记住当前"))]
-        if !input, model.selectedOutputItems.count >= 2 || fallback == "aggregate" {
-            fallbackOptions.append(("aggregate", qinAggLabel(0)))
+        if !input {
+            for g in model.aggregateGroups {
+                fallbackOptions.append(("agg:\(g.id)", g.name))
+            }
         }
         fallbackOptions += devices.map { ($0.uid, $0.name) }
+        if !fallback.isEmpty, model.aggregateGroup(for: fallback) == nil, fallback != "auto",
+           !fallbackOptions.contains(where: { $0.0 == fallback }) {
+            fallbackOptions.append((fallback, model.deviceDisplayName(for: fallback) + T("（未连接）")))
+        }
         let enabled = Binding(
             get: { input ? model.inputPriorityEnabled : model.outputPriorityEnabled },
             set: {
@@ -3669,13 +4322,12 @@ struct SettingsView: View {
                                  onSelect: @escaping (String) -> Void) -> some View {
         let devices = model.items.filter { $0.hasOutput && !$0.isAggregate }
         var opts: [(String, String)] = [("", T("不指定"))]
-        if model.selectedOutputItems.count >= 2 {
-            opts.append(("aggregate", T("聚合")))
+        for g in model.aggregateGroups {
+            opts.append(("agg:\(g.id)", g.name))
         }
         opts += devices.map { ($0.uid, $0.name) }
-        let name = uid == "aggregate"
-            ? T("聚合")
-            : (devices.first(where: { $0.uid == uid })?.name ?? T("不指定"))
+        let name = model.aggregateGroup(for: uid)?.name
+            ?? (devices.first(where: { $0.uid == uid })?.name ?? T("不指定"))
         return HStack(spacing: 9) {
             Image(systemName: icon)
                 .font(.system(size: 11))
@@ -3707,14 +4359,13 @@ struct SettingsView: View {
     private func usageRow(_ rule: UsageRule) -> some View {
         let devices = model.items.filter { $0.hasOutput && !$0.isAggregate }
         var deviceOptions: [(String, String)] = [("", T("不指定"))]
-        if model.selectedOutputItems.count >= 2 {
-            deviceOptions.append(("aggregate", T("聚合")))
+        for g in model.aggregateGroups {
+            deviceOptions.append(("agg:\(g.id)", g.name))
         }
         deviceOptions += devices.map { ($0.uid, $0.name) }
         let active = model.activeUsageRuleID == rule.id
-        let deviceName = rule.deviceUID == "aggregate"
-            ? T("聚合")
-            : (devices.first(where: { $0.uid == rule.deviceUID })?.name ?? T("不指定"))
+        let deviceName = model.aggregateGroup(for: rule.deviceUID)?.name
+            ?? (devices.first(where: { $0.uid == rule.deviceUID })?.name ?? T("不指定"))
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -3827,71 +4478,6 @@ struct SettingsView: View {
             ?? url.deletingPathExtension().lastPathComponent
         r.appBundleID = b.bundleIdentifier ?? ""
         model.updateUsageRule(r)
-    }
-
-    private var ratioCard: some View {
-        let devices = model.selectedOutputItems.filter { $0.outVolume }
-        return card(T("聚合比例"), icon: "chart.pie") {
-            Text(T("比例是聚合音量的份额：勾选才生效，至少两台；不勾选跟随主音量"))
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-            ForEach(devices) { item in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 9) {
-                        Image(systemName: audioSymbol(for: item))
-                            .font(.system(size: 11))
-                            .frame(width: 16)
-                            .foregroundStyle(model.ratioOn(item) ? Color.blue : Color.secondary)
-                        Text(item.name)
-                            .font(.system(size: 12))
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        Toggle("", isOn: Binding(
-                            get: { model.ratioOn(item) },
-                            set: { model.setRatioOn($0, for: item) }))
-                            .toggleStyle(.checkbox)
-                            .controlSize(.small)
-                            .labelsHidden()
-                            .help("按比例分配主音量")
-                    }
-                    HStack(spacing: 8) {
-                        Text(T("比例"))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                        Menu {
-                            ForEach([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], id: \.self) { r in
-                                Button("\(Int(r * 100))%") { model.setRatio(r, for: item) }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("\(Int(model.ratio(for: item) * 100))%")
-                                    .font(.system(size: 11))
-                                    .monospacedDigit()
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 9)
-                            .frame(height: 22)
-                            .background { Capsule().fill(Color.white.opacity(0.08)) }
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .disabled(!model.ratioOn(item))
-                        .opacity(model.ratioOn(item) ? 1 : 0.35)
-                        if model.ratioOn(item) {
-                            Text("→ \(Int((model.master * model.ratio(for: item) * 100).rounded()))%")
-                                .font(.system(size: 10.5))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.leading, 25)
-                }
-                .padding(.vertical, 2)
-            }
-        }
     }
 
     private var delayCard: some View {
@@ -4055,8 +4641,8 @@ struct SettingsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
-            deviceGroup(T("输入"), devices: model.items.filter { $0.hasInput && !$0.isAggregate })
-            deviceGroup(T("输出"), devices: model.items.filter { $0.hasOutput && !$0.isAggregate })
+            deviceGroup(T("输入"), devices: model.items.filter { $0.hasInput && !$0.isAggregate && !model.isBluetoothDisconnected($0) })
+            deviceGroup(T("输出"), devices: model.items.filter { $0.hasOutput && !$0.isAggregate && !model.isBluetoothDisconnected($0) })
         }
     }
 
@@ -4078,13 +4664,10 @@ struct SettingsView: View {
                             .font(.system(size: 13))
                             .lineLimit(1)
                         if let b = model.bluetoothBattery(for: item) {
-                            HStack(spacing: 3) {
-                                Image(systemName: batterySymbol(for: b.iconPercent))
-                                Text(batteryText(b))
-                            }
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            Text(batteryText(b))
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                         Spacer(minLength: 8)
                         Toggle("", isOn: Binding(
@@ -4504,6 +5087,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hud.model.$version
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateStatusIcon(volumeChanging: true) }
+            .store(in: &cancellables)
+        hud.model.$items
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.hud.refitPanelIfNeeded() }
+            .store(in: &cancellables)
+        hud.model.$bluetoothConnectedMACs
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.hud.refitPanelIfNeeded() }
             .store(in: &cancellables)
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "speaker.slash.fill", accessibilityDescription: "琴瑟")
