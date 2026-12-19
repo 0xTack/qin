@@ -22,7 +22,7 @@ Mac menu bar volume and output control: checked devices split the master volume 
 
 **macOS 13+ · Apple Silicon**
 
-Download `QIN-0.32-AppleSilicon.zip` from [Releases](https://github.com/0xTack/qin/releases/latest) and unzip it. Move `琴瑟.app` to Applications, then open it once.
+Download `QIN-0.33-AppleSilicon.zip` from [Releases](https://github.com/0xTack/qin/releases/latest) and unzip it. Move `琴瑟.app` to Applications, then open it once.
 
 The build is ad-hoc signed, not notarized. If macOS blocks the first launch, open **System Settings → Privacy & Security → Open Anyway**. The zip includes `README.html` with the same steps, and there is a [symptom-by-symptom install guide](https://0xtack.github.io/qin/macos-open.html).
 
@@ -42,6 +42,8 @@ QIN keeps the plan in the menu bar: which devices play, what share each one take
 - **Only the devices you use** — choose which inputs and outputs appear in the panel; rescan when you plug something in.
 - **Volume keys** — volume up, down and mute are handled by QIN, including key-up; the system OSD no longer appears.
 - **Menu bar capsule** — the master volume lives in the menu bar; click it for the sound, output, input and settings pages.
+- **Bluetooth battery** — AirPods and other battery-reporting Bluetooth devices show battery levels in the panel and settings.
+- **Silent display fix** — one click resets HDMI/DisplayPort audio sample rate when an external display goes silent.
 - **Local only** — settings, ratios and anchors stay on this Mac.
 
 ## Permissions

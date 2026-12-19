@@ -50,6 +50,15 @@ let qinEnglish: [String: String] = [
     "设备": "Devices",
     "在面板中显示": "Show in panel",
     "重新扫描": "Rescan",
+    "显示器无声": "Display has no sound",
+    "重置显示器音频采样率，修复 HDMI 没声音": "Reset display audio sample rate to fix silent HDMI",
+    "一键修复": "Fix",
+    "修复中…": "Fixing…",
+    "正在重握手显示器音频…": "Re-handshaking display audio…",
+    "未找到显示器音频设备": "No display audio device found",
+    "重握手失败，请检查 HDMI 连接": "Re-handshake failed — check the HDMI connection",
+    "已修复：": "Fixed: ",
+    "盒": "Case",
     "输入": "Input",
     "输出": "Output",
     "外观": "Appearance",
@@ -644,6 +653,84 @@ func audioSymbol(for item: AudioItem) -> String {
     return "speaker.wave.2.fill"
 }
 
+// MARK: - 蓝牙设备电量（AirPods L/R/盒等，macOS 通过 system_profiler 暴露）
+
+struct BluetoothBattery: Equatable {
+    var left: Int?
+    var right: Int?
+    var single: Int?
+    var caseLevel: Int?
+
+    /// 图标档位：双耳取较低的一侧，单值直接用，最后退回充电盒
+    var iconPercent: Int {
+        single ?? [left, right].compactMap { $0 }.min() ?? caseLevel ?? 0
+    }
+}
+
+func batterySymbol(for percent: Int) -> String {
+    if percent >= 90 { return "battery.100" }
+    if percent >= 65 { return "battery.75" }
+    if percent >= 35 { return "battery.50" }
+    if percent >= 10 { return "battery.25" }
+    return "battery.0"
+}
+
+func batteryText(_ b: BluetoothBattery, compact: Bool = false) -> String {
+    var parts: [String] = []
+    let sep = compact ? " " : " · "
+    if let s = b.single { parts.append("\(s)%") }
+    if let l = b.left { parts.append(compact ? "L\(l)%" : "L \(l)%") }
+    if let r = b.right { parts.append(compact ? "R\(r)%" : "R \(r)%") }
+    if let c = b.caseLevel { parts.append(compact ? "\(T("盒"))\(c)%" : "\(T("盒")) \(c)%") }
+    return parts.joined(separator: sep)
+}
+
+/// 读取当前已连接的蓝牙设备电量；键：归一化 MAC 与 "name:<名称小写>"
+func fetchBluetoothBatteries() -> [String: BluetoothBattery] {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+    p.arguments = ["SPBluetoothDataType", "-json"]
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return [:] }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let sections = root["SPBluetoothDataType"] as? [[String: Any]] else { return [:] }
+
+    func normMAC(_ s: String) -> String { s.lowercased().filter { $0.isHexDigit } }
+    func pct(_ v: Any?) -> Int? {
+        if let n = v as? NSNumber { return n.intValue }
+        if let s = v as? String, let i = Int(s.filter { $0.isNumber }) { return i }
+        return nil
+    }
+    var result: [String: BluetoothBattery] = [:]
+    for sec in sections {
+        guard let connected = sec["device_connected"] as? [[String: Any]] else { continue }
+        for entry in connected {
+            for (name, raw) in entry {
+                guard let props = raw as? [String: Any] else { continue }
+                var b = BluetoothBattery()
+                for (k, v) in props where k.lowercased().contains("battery") {
+                    let lk = k.lowercased()
+                    let val = pct(v)
+                    if lk.contains("left") { b.left = val }
+                    else if lk.contains("right") { b.right = val }
+                    else if lk.contains("case") { b.caseLevel = val }
+                    else if lk.contains("single") || lk.contains("main") || lk == "device_batterylevel" { b.single = val }
+                }
+                guard b.left != nil || b.right != nil || b.single != nil || b.caseLevel != nil else { continue }
+                let addr = normMAC(props["device_address"] as? String ?? "")
+                if !addr.isEmpty { result[addr] = b }
+                let nk = name.trimmingCharacters(in: .whitespaces).lowercased()
+                if !nk.isEmpty { result["name:" + nk] = b }
+            }
+        }
+    }
+    return result
+}
+
 let qinAggregateUID = "com.xa.alloutput"
 let qinAggregateName = "全部输出"
 /// 延迟调节范围（毫秒）：正数延后，负数提前
@@ -703,6 +790,44 @@ func nominalSampleRate(_ id: AudioDeviceID) -> Double {
     var size = UInt32(MemoryLayout<Float64>.size)
     guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr, v > 0 else { return 48000 }
     return v
+}
+
+/// 复位显示器类音频（HDMI / DisplayPort 或名称像显示器）的采样率：切换一次再切回，修复卡死无声
+func displayAudioDevices() -> [(id: AudioDeviceID, name: String)] {
+    allDeviceIDs().compactMap { id in
+        guard !isAggregateDevice(id), channelCount(id, kAudioObjectPropertyScopeOutput) > 0 else { return nil }
+        let n = deviceName(id)
+        let lower = n.lowercased()
+        let byName = lower.contains("zb156") || lower.contains("redmi") || lower.contains("display")
+            || lower.contains("monitor") || n.contains("屏") || n.contains("显示器")
+        var ta = propAddress(kAudioDevicePropertyTransportType)
+        var t: UInt32 = 0
+        var tsz = UInt32(MemoryLayout<UInt32>.size)
+        let hasT = AudioObjectGetPropertyData(id, &ta, 0, nil, &tsz, &t) == noErr
+        let byTransport = hasT && (t == kAudioDeviceTransportTypeHDMI || t == kAudioDeviceTransportTypeDisplayPort)
+        guard byName || byTransport else { return nil }
+        return (id, n)
+    }
+}
+
+func setNominalSampleRate(_ id: AudioDeviceID, _ rate: Double) -> Bool {
+    var a = propAddress(kAudioDevicePropertyNominalSampleRate)
+    var v = rate
+    return AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<Float64>.size), &v) == noErr
+}
+
+@discardableResult
+func rehandshakeDisplayAudio(_ id: AudioDeviceID) -> Bool {
+    var a = propAddress(kAudioDevicePropertyNominalSampleRate)
+    var cur: Float64 = 0
+    var size = UInt32(MemoryLayout<Float64>.size)
+    let got = AudioObjectGetPropertyData(id, &a, 0, nil, &size, &cur) == noErr && cur > 0
+    let rate = got ? Double(cur) : 48000
+    let alt: Double = abs(rate - 44100) < 1 ? 48000 : 44100
+    let ok1 = setNominalSampleRate(id, alt)
+    usleep(150_000)
+    let ok2 = setNominalSampleRate(id, rate)
+    return ok1 && ok2
 }
 
 /// 把每台设备的延迟（毫秒）写进聚合 composition 的 latency-out（采样帧）。
@@ -906,6 +1031,11 @@ final class VolumeModel: ObservableObject {
     private var writeScheduled = false
     private var suppressSyncUntil: CFTimeInterval = 0
     @Published var volumeTargetUID: String?
+    @Published var displayFixing = false
+    @Published var displayFixMessage: String?
+    @Published var bluetoothBatteries: [String: BluetoothBattery] = [:]
+    private var batteryFetchedAt: CFTimeInterval = 0
+    private var batteryTimer: DispatchSourceTimer?
     @Published var defaultOutputID: AudioDeviceID = 0
     @Published var ratioLocked: Bool = UserDefaults.standard.bool(forKey: "ratioLocked")
     /// 聚合时每台设备的音量比例（按设备 UID 记）
@@ -977,6 +1107,7 @@ final class VolumeModel: ObservableObject {
         }
         refresh()
         listenDefaultDevice()
+        startBatteryMonitor()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             DDCManager.shared.refresh()
             DispatchQueue.main.async { self?.refresh() }
@@ -1143,6 +1274,7 @@ final class VolumeModel: ObservableObject {
                 self.reconcileDefaultWithSelection()
                 self.autoSwitchIfNeeded(devs)
                 self.syncMaster()
+                self.refreshBluetoothBatteries()
                 self.version += 1
                 if ProcessInfo.processInfo.environment["QIN_DEBUG"] == "1" {
                     for d in devs where d.hasOutput {
@@ -1642,6 +1774,19 @@ final class VolumeModel: ObservableObject {
         return "speaker.fill"
     }
 
+    /// 菜单栏与收起胶囊共用同一状态：静音 = 斜杠、满格 = 三弧（不分单/多设备）；
+    /// 其余单设备显示该设备类型图标，多设备/聚合按音量四档
+    var topBarSymbol: String {
+        let v = topVolume
+        if v < 0.001 { return "speaker.slash.fill" }
+        if v >= 0.995 { return "speaker.wave.3.fill" }
+        let chosen = items.filter { isSelected($0) && !$0.isAggregate }
+        if chosen.count == 1 { return audioSymbol(for: chosen[0]) }
+        if v < 0.34 { return "speaker.wave.1.fill" }
+        if v < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
+    }
+
     func setTopVolume(_ value: Double) {
         if let item = topVolumeTarget { setDevice(item, value) }
         else if selectedOutputItems.count == 1, let d = selectedOutputItems.first, d.ddc != nil {
@@ -1807,6 +1952,64 @@ final class VolumeModel: ObservableObject {
 
     func toggleMute() {
         if master > 0.001 { setMaster(0) } else { setMaster(lastNonZero) }
+    }
+
+    private func startBatteryMonitor() {
+        refreshBluetoothBatteries(force: true)
+        let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        t.schedule(deadline: .now() + 20, repeating: 20)
+        t.setEventHandler { [weak self] in self?.refreshBluetoothBatteries(force: false) }
+        t.resume()
+        batteryTimer = t
+    }
+
+    func refreshBluetoothBatteries(force: Bool = false) {
+        let now = CACurrentMediaTime()
+        if !force, now - batteryFetchedAt < 5 { return }
+        batteryFetchedAt = now
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let b = fetchBluetoothBatteries()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.bluetoothBatteries != b { self.bluetoothBatteries = b }
+            }
+        }
+    }
+
+    /// 按蓝牙地址（CoreAudio UID 里的 MAC）匹配，退回到设备名
+    func bluetoothBattery(for item: AudioItem) -> BluetoothBattery? {
+        let base = item.uid
+            .replacingOccurrences(of: ":output", with: "")
+            .replacingOccurrences(of: ":input", with: "")
+        let mac = base.lowercased().filter { $0.isHexDigit }
+        if let b = bluetoothBatteries[mac] { return b }
+        let nk = "name:" + item.name.trimmingCharacters(in: .whitespaces).lowercased()
+        return bluetoothBatteries[nk]
+    }
+
+    /// 一键修复显示器无声：对显示器音频设备做 44100↔48000 采样率重握手
+    func fixDisplayAudio() {
+        guard !displayFixing else { return }
+        displayFixing = true
+        displayFixMessage = nil
+        let targets = displayAudioDevices()
+        guard !targets.isEmpty else {
+            displayFixing = false
+            displayFixMessage = T("未找到显示器音频设备")
+            return
+        }
+        audioQueue.async { [weak self] in
+            var fixed: [String] = []
+            for t in targets where rehandshakeDisplayAudio(t.id) { fixed.append(t.name) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.displayFixing = false
+                self.displayFixMessage = fixed.isEmpty
+                    ? T("重握手失败，请检查 HDMI 连接")
+                    : T("已修复：") + fixed.joined(separator: "、")
+                self.refresh()
+            }
+        }
     }
 
     var notes: [String] {
@@ -2065,21 +2268,21 @@ struct CapsuleView: View {
 
             if model.capsuleHovering {
                 // 悬停：合成一条连续滑杆，可拖
-                VolumeTrack(showKnob: true, value: model.master, tint: fg, knobColor: fg, trackOpacity: 0.28) { model.setMaster($0) }
+                VolumeTrack(showKnob: true, value: model.topVolume, tint: fg, knobColor: fg, trackOpacity: 0.28) { model.setTopVolume($0) }
                     .frame(width: barWidth, height: 18)
                     .position(x: barStart + barWidth / 2, y: 32.75)
                 .transition(.opacity)
             } else {
-                SegmentedVolumeBar(value: model.master, segments: 16, color: fg) { model.setMaster($0) }
+                SegmentedVolumeBar(value: model.topVolume, segments: 16, color: fg) { model.setTopVolume($0) }
                     .frame(width: barWidth, height: 18)
                     .position(x: barStart + barWidth / 2, y: 33)
-                    .animation(nil, value: model.master)
+                    .animation(nil, value: model.topVolume)
                     .transition(.opacity)
             }
 
             percentBubble
                 .position(x: bubbleX, y: 15.5)
-                .animation(nil, value: model.master)
+                .animation(nil, value: model.topVolume)
 
                 .opacity(model.capsuleHovering ? 0 : 1)
                 .animation(.easeOut(duration: 0.12), value: model.capsuleHovering)
@@ -2102,14 +2305,8 @@ struct CapsuleView: View {
         .animation(.easeInOut(duration: 0.18), value: model.capsuleContentOpacity)
     }
 
-    /// 四档：静音 / 低 / 中（双弧）/ 高，与展开面板、菜单栏保持一致
-    private var capsuleSymbol: String {
-        let v = model.master
-        if v < 0.001 { return "speaker.slash.fill" }
-        if v < 0.34 { return "speaker.wave.1.fill" }
-        if v < 0.67 { return "speaker.wave.2.fill" }
-        return "speaker.wave.3.fill"
-    }
+    /// 与菜单栏、展开面板共用同一状态：单输出显示设备图标，多输出按音量四档
+    private var capsuleSymbol: String { model.topBarSymbol }
 
 
     /// 胶囊固定高透（不提供磨砂）
@@ -2135,11 +2332,11 @@ struct CapsuleView: View {
     }
 
     private var bubbleX: CGFloat {
-        min(barStart + barWidth - 16, max(barStart + 16, barStart + 7 + (barWidth - 14) * CGFloat(model.master)))
+        min(barStart + barWidth - 16, max(barStart + 16, barStart + 7 + (barWidth - 14) * CGFloat(model.topVolume)))
     }
 
     private var percentBubble: some View {
-        Text("\(Int((model.master * 100).rounded()))%")
+        Text("\(Int((model.topVolume * 100).rounded()))%")
             .font(.system(size: 9.5, weight: .semibold))
             .foregroundStyle(fg)
             .shadow(color: fgShadow, radius: 2.5, y: 0.5)
@@ -2242,11 +2439,24 @@ struct InputCardRow: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(selected ? Color.blue : fg.opacity(0.95))
             }
-            Text(item.name)
-                .font(.system(size: 13))
-                .foregroundStyle(fg.opacity(0.98))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(item.name)
+                    .font(.system(size: 13))
+                    .foregroundStyle(fg.opacity(0.98))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let b = model.bluetoothBattery(for: item) {
+                    HStack(spacing: 3) {
+                        Image(systemName: batterySymbol(for: b.iconPercent))
+                        Text(batteryText(b, compact: true))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(fg.opacity(0.62))
+                    .help(batteryText(b))
+                }
+            }
             Spacer(minLength: 0)
             if item.inVolume {
                 VolumeTrack(showKnob: true,
@@ -2295,12 +2505,26 @@ struct DeviceCardRow: View {
                         .foregroundStyle(selected ? Color.blue : fg.opacity(0.96))
                 }
 
-                Text(item.name)
-                    .font(.system(size: 13))
-                    .foregroundStyle(fg.opacity(0.98))
-                    .shadow(color: fgShadow, radius: 2, y: 0.5)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(fg.opacity(0.98))
+                        .shadow(color: fgShadow, radius: 2, y: 0.5)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let b = model.bluetoothBattery(for: item) {
+                        HStack(spacing: 3) {
+                            Image(systemName: batterySymbol(for: b.iconPercent))
+                            Text(batteryText(b, compact: true))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(fg.opacity(0.62))
+                        .shadow(color: fgShadow, radius: 2, y: 0.5)
+                        .help(batteryText(b))
+                    }
+                }
 
                 Spacer(minLength: 0)
             }
@@ -3802,6 +4026,35 @@ struct SettingsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
+            HStack(spacing: 10) {
+                Image(systemName: "display")
+                    .font(.system(size: 12))
+                    .frame(width: 18)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(T("显示器无声")).font(.system(size: 12, weight: .medium))
+                    Text(T("重置显示器音频采样率，修复 HDMI 没声音"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button(model.displayFixing ? T("修复中…") : T("一键修复")) { model.fixDisplayAudio() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                    .disabled(model.displayFixing)
+            }
+            if model.displayFixing {
+                Text(T("正在重握手显示器音频…"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else if let msg = model.displayFixMessage {
+                Text(msg)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
             deviceGroup(T("输入"), devices: model.items.filter { $0.hasInput && !$0.isAggregate })
             deviceGroup(T("输出"), devices: model.items.filter { $0.hasOutput && !$0.isAggregate })
         }
@@ -3824,6 +4077,15 @@ struct SettingsView: View {
                         Text(item.name)
                             .font(.system(size: 13))
                             .lineLimit(1)
+                        if let b = model.bluetoothBattery(for: item) {
+                            HStack(spacing: 3) {
+                                Image(systemName: batterySymbol(for: b.iconPercent))
+                                Text(batteryText(b))
+                            }
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        }
                         Spacer(minLength: 8)
                         Toggle("", isOn: Binding(
                             get: { !model.isHiddenDevice(item) },
@@ -4420,20 +4682,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 菜单栏常驻四档：静音 / 低（单弧）/ 中（双弧）/ 高（三弧），不再回落到设备图标
+    /// 与胶囊同一套图标状态：单输出显示该设备图标，多输出按音量四档
     private func updateStatusIcon(volumeChanging: Bool = false) {
-        let v = hud.model.topVolume
-        let name: String
-        if v < 0.001 {
-            name = "speaker.slash.fill"
-        } else if v < 0.34 {
-            name = "speaker.wave.1.fill"
-        } else if v < 0.67 {
-            name = "speaker.wave.2.fill"
-        } else {
-            name = "speaker.wave.3.fill"
-        }
-        statusItem.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "琴瑟")
+        statusItem.button?.image = NSImage(systemSymbolName: hud.model.topBarSymbol, accessibilityDescription: "琴瑟")
     }
 
     private func applySettingsAppearance() {
@@ -4728,6 +4979,23 @@ if cli.contains("--print") || cli.contains("--devices") {
     for item in m.items {
         let out = item.outVolume ? String(format: "%.2f", m.deviceVolume(item)) : "-"
         print("\(m.isSelected(item) ? "●" : "○") \(item.name)  out=\(item.hasOutput) in=\(item.hasInput) vol=\(out)")
+    }
+    exit(0)
+}
+
+if cli.contains("--battery") {
+    for (k, v) in fetchBluetoothBatteries().sorted(by: { $0.key < $1.key }) {
+        print(k, "=>", batteryText(v))
+    }
+    exit(0)
+}
+
+if cli.contains("--fix-display") {
+    let targets = displayAudioDevices()
+    if targets.isEmpty { print("no display audio device") }
+    for t in targets {
+        let ok = rehandshakeDisplayAudio(t.id)
+        print("fix", t.name, ok ? "ok" : "fail")
     }
     exit(0)
 }
