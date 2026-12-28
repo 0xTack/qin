@@ -117,7 +117,9 @@ let qinEnglish: [String: String] = [
     "前往下载": "Download",
     "好": "OK",
     "未找到": "Not found",
-    "未命名设备": "Unnamed device"
+    "未命名设备": "Unnamed device",
+    "开机自动启动": "Launch at Login",
+    "设置开机自动启动失败": "Failed to update Launch at Login",
 ]
 
 var qinIsEN: Bool { (qinPrefs.string(forKey: "qinLanguage") ?? "zh") == "en" }
@@ -4363,14 +4365,13 @@ struct SettingsView: View {
             deviceOptions.append(("agg:\(g.id)", g.name))
         }
         deviceOptions += devices.map { ($0.uid, $0.name) }
-        let active = model.activeUsageRuleID == rule.id
         let deviceName = model.aggregateGroup(for: rule.deviceUID)?.name
             ?? (devices.first(where: { $0.uid == rule.deviceUID })?.name ?? T("不指定"))
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(active ? Color.green : Color.white.opacity(0.18))
+                    .fill(Color.white.opacity(0.25))
                     .frame(width: 6, height: 6)
                 TextField(T("用途名称"), text: Binding(
                     get: { model.usageRules.first(where: { $0.id == rule.id })?.name ?? "" },
@@ -4393,6 +4394,7 @@ struct SettingsView: View {
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
                     .labelsHidden()
+                    .tint(.gray)
                 Button { model.removeUsageRule(id: rule.id) } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 10))
@@ -4437,7 +4439,7 @@ struct SettingsView: View {
         .padding(10)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(active ? Color.green.opacity(0.10) : Color.white.opacity(0.05))
+                .fill(Color.white.opacity(0.05))
         }
     }
 
@@ -5176,6 +5178,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ProcessInfo.processInfo.environment["QIN_DONATE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.openDonation() }
         }
+        if ProcessInfo.processInfo.environment["QIN_MENU_DUMP"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                func dumpMenu(_ tag: String, _ m: NSMenu) {
+                    for it in m.items where !it.isSeparatorItem {
+                        print("[menu:\(tag)] \(it.title) state=\(it.state == .on ? "on" : "off")")
+                    }
+                }
+                let m = self.makeSettingsMenu()
+                dumpMenu("now", m)
+                if ProcessInfo.processInfo.environment["QIN_TOGGLE_LOGIN"] == "1",
+                   let idx = m.items.firstIndex(where: { $0.title == T("开机自动启动") }) {
+                    m.performActionForItem(at: idx)
+                    dumpMenu("after-toggle", self.makeSettingsMenu())
+                }
+                exit(0)
+            }
+        }
         if ProcessInfo.processInfo.environment["QIN_UPDATE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.checkForUpdates() }
         }
@@ -5204,6 +5223,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let keys = NSMenuItem(title: T("重新启用音量键"), action: #selector(restartMediaKeys), keyEquivalent: "")
         keys.target = self
         menu.addItem(keys)
+        let login = NSMenuItem(title: T("开机自动启动"), action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        login.target = self
+        login.state = qinLaunchAtLoginEnabled() ? .on : .off
+        menu.addItem(login)
         let upd = NSMenuItem(title: T("检查更新"), action: #selector(checkForUpdates), keyEquivalent: "")
         upd.target = self
         menu.addItem(upd)
@@ -5309,6 +5332,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func restartMediaKeys() {
         startMediaKeys(prompt: true)
+    }
+
+    @objc func toggleLaunchAtLogin() {
+        if !qinSetLaunchAtLogin(!qinLaunchAtLoginEnabled()) {
+            let alert = NSAlert()
+            alert.messageText = T("设置开机自动启动失败")
+            alert.runModal()
+        }
     }
 
     @objc func openSettings() {
@@ -5540,8 +5571,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+// MARK: - 开机自动启动（LaunchAgent）
+
+let qinLoginAgentLabel = "com.xa.qin"
+var qinLoginAgentURL: URL {
+    FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/LaunchAgents/\(qinLoginAgentLabel).plist")
+}
+
+func qinLaunchAtLoginEnabled() -> Bool {
+    FileManager.default.fileExists(atPath: qinLoginAgentURL.path)
+}
+
+@discardableResult
+func qinSetLaunchAtLogin(_ enabled: Bool) -> Bool {
+    let fm = FileManager.default
+    let url = qinLoginAgentURL
+    if !enabled {
+        try? fm.removeItem(at: url)
+        return !fm.fileExists(atPath: url.path)
+    }
+    guard let exe = Bundle.main.executablePath else { return false }
+    let plist: [String: Any] = [
+        "Label": qinLoginAgentLabel,
+        "ProgramArguments": [exe],
+        "RunAtLoad": true,
+        "ProcessType": "Interactive",
+        "LimitLoadToSessionType": "Aqua"
+    ]
+    do {
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: url, options: .atomic)
+        return true
+    } catch {
+        return false
+    }
+}
+
 // 调试入口：Qin --set 0.42 / --print / --devices
 let cli = CommandLine.arguments
+if let i = cli.firstIndex(of: "--launch-at-login"), i + 1 < cli.count {
+    let on = ["on", "1", "true"].contains(cli[i + 1].lowercased())
+    let ok = qinSetLaunchAtLogin(on)
+    print("launch-at-login", qinLaunchAtLoginEnabled() ? "on" : "off", ok ? "ok" : "fail")
+    exit(ok ? 0 : 1)
+}
 if let i = cli.firstIndex(of: "--set"), i + 1 < cli.count, let v = Double(cli[i + 1]) {
     let m = VolumeModel()
     m.setMaster(v)
